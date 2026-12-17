@@ -4,6 +4,10 @@ platform :ios do
   desc "Sign with an App Store Connect API key and upload to TestFlight"
   lane :beta do
     setup_ci
+    # CI keychains lack Apple's intermediate certificate, so a freshly generated
+    # distribution certificate isn't recognized as valid without it.
+    sh("curl -sfL -o /tmp/AppleWWDRCAG3.cer https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer")
+    sh("security import /tmp/AppleWWDRCAG3.cer -k ~/Library/Keychains/fastlane_tmp_keychain-db -T /usr/bin/codesign || true")
     key = app_store_connect_api_key(
       key_id: ENV["ASC_KEY_ID"],
       issuer_id: ENV["ASC_ISSUER_ID"],
