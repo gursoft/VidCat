@@ -393,7 +393,11 @@ private fun DrawScope.drawRuler(l: TimelineLayout, now: Long, measurer: TextMeas
             drawLine(Palette.Rule, Offset(x, l.ruler - tick), Offset(x, l.ruler), 1.dp.toPx())
             if (major) {
                 val label = if (stepSec < 1f) "${formatShort(t)}.${(t % 1000) / 100}" else formatShort(t)
-                drawText(measurer, label, Offset(x + 3.dp.toPx(), 3.dp.toPx()), style)
+                // Measure without size limits: drawText(measurer, String, …) derives its width from the
+                // space left of the canvas, which goes negative for labels past the right edge.
+                if (x + 3.dp.toPx() < size.width) {
+                    drawText(measurer.measure(label, style), topLeft = Offset(x + 3.dp.toPx(), 3.dp.toPx()))
+                }
             }
             t += minorMs
         }
