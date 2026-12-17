@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.VidCat" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/slate</item>
+    </style>
+    <color name="slate">#FF1C1F27</color>
+</resources>

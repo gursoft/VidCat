@@ -1,0 +1,123 @@
+package com.gursoft.vidcat.engine
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
+import com.gursoft.vidcat.model.ChromaKey
+import com.gursoft.vidcat.platform.Platform
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+
+/** Where the compositor gets pictures from. Returns null when a frame isn't available (yet). */
+interface FrameSource {
+    fun video(path: String, srcMs: Long, maxSide: Int, chroma: ChromaKey?, exact: Boolean): ImageBitmap?
+    fun image(path: String, maxSide: Int, chroma: ChromaKey?): ImageBitmap?
+}
+
+internal data class FrameRequest(val path: String, val frameMs: Long, val maxSide: Int, val chroma: ChromaKey?, val exact: Boolean, val isImage: Boolean) {
+    val key: String = "$path|$frameMs|$maxSide|${chroma?.takeIf { it.enabled }?.hashCode() ?: 0}|$isImage"
+}
+
+internal suspend fun loadFrame(platform: Platform, r: FrameRequest): ImageBitmap? {
+    val bmp = if (r.isImage) platform.image(r.path, r.maxSide) else platform.videoFrame(r.path, r.frameMs, r.maxSide, r.exact)
+    bmp ?: return null
+    val key = r.chroma?.takeIf { it.enabled } ?: return bmp
+    return withContext(Dispatchers.Default) { Chroma.apply(platform, bmp, key) }
+}
+
+/**
+ * Asynchronous frame cache for the preview and timeline thumbnails. Lookups never block:
+ * a miss schedules a decode and returns the closest frame already cached for that source,
+ * so playback degrades to a lower frame rate instead of flickering. [version] bumps whenever
+ * a decode lands, which redraws any canvas that read it.
+ */
+class FrameProvider(private val platform: Platform, private val scope: CoroutineScope) : FrameSource {
+    var version by mutableIntStateOf(0)
+        private set
+
+    /** Insertion-ordered map used as an LRU: hits are moved to the end, the oldest entry is dropped. */
+    private val cache = LinkedHashMap<String, ImageBitmap>()
+    private val lastFor = HashMap<String, ImageBitmap>()
+    private val pending = HashSet<String>()
+    private val decoders = Semaphore(2)
+
+    override fun video(path: String, srcMs: Long, maxSide: Int, chroma: ChromaKey?, exact: Boolean): ImageBitmap? {
+        val frameMs = srcMs / 40 * 40
+        return lookup(FrameRequest(path, frameMs, maxSide, chroma, exact, isImage = false))
+    }
+
+    override fun image(path: String, maxSide: Int, chroma: ChromaKey?): ImageBitmap? =
+        lookup(FrameRequest(path, 0, maxSide, chroma, exact = true, isImage = true))
+
+    /** Warms the cache, e.g. for frames just ahead of the playhead. */
+    fun prefetch(path: String, srcMs: Long, maxSide: Int, chroma: ChromaKey?) {
+        video(path, srcMs, maxSide, chroma, exact = true)
+    }
+
+    private fun lookup(r: FrameRequest): ImageBitmap? {
+        cache.remove(r.key)?.let { hit ->
+            cache[r.key] = hit
+            return hit
+        }
+        val streamKey = "${r.path}|${r.maxSide}|${r.chroma?.takeIf { it.enabled }?.hashCode() ?: 0}"
+        if (pending.add(r.key)) {
+            scope.launch {
+                val bmp = decoders.withPermit { runCatching { loadFrame(platform, r) }.getOrNull() }
+                pending.remove(r.key)
+                if (bmp != null) {
+                    cache[r.key] = bmp
+                    while (cache.size > 160) cache.remove(cache.keys.first())
+                    lastFor[streamKey] = bmp
+                    version++
+                }
+            }
+        }
+        return lastFor[streamKey]
+    }
+
+    fun clear() {
+        cache.clear()
+        lastFor.clear()
+    }
+}
+
+/**
+ * Frame source for export: misses are recorded, loaded, and the frame is drawn again,
+ * so every exported frame uses exact, full-size pictures.
+ */
+class ExportFrames(private val platform: Platform) : FrameSource {
+    private val ready = HashMap<String, ImageBitmap>()
+    private val missing = LinkedHashMap<String, FrameRequest>()
+    private val used = HashSet<String>()
+
+    override fun video(path: String, srcMs: Long, maxSide: Int, chroma: ChromaKey?, exact: Boolean): ImageBitmap? =
+        get(FrameRequest(path, srcMs, maxSide, chroma, exact = true, isImage = false))
+
+    override fun image(path: String, maxSide: Int, chroma: ChromaKey?): ImageBitmap? =
+        get(FrameRequest(path, 0, maxSide, chroma, exact = true, isImage = true))
+
+    private fun get(r: FrameRequest): ImageBitmap? {
+        used += r.key
+        return ready[r.key] ?: run { missing[r.key] = r; null }
+    }
+
+    val hasMissing get() = missing.isNotEmpty()
+
+    suspend fun loadMissing() {
+        val list = missing.values.toList()
+        missing.clear()
+        for (r in list) loadFrame(platform, r)?.let { ready[r.key] = it }
+    }
+
+    /** Drops pictures the last frame didn't use; images stay since they never change. */
+    fun endFrame() {
+        val keep = used.toSet()
+        ready.keys.retainAll { it in keep || it.endsWith("|true") }
+        used.clear()
+    }
+}

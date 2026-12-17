@@ -1,0 +1,444 @@
+import UIKit
+import AVFoundation
+import Photos
+import PhotosUI
+import UniformTypeIdentifiers
+import ComposeApp
+
+/// iOS side of the editor: photo/audio pickers, AVFoundation decode and encode, Photos export.
+/// Implements the Kotlin `IosBridge` interface (composeApp/src/iosMain/.../IosBridge.kt).
+/// Media methods are called by Kotlin on background threads; pickers and audio* on the main thread.
+final class PlatformBridge: NSObject, IosBridge, PHPickerViewControllerDelegate, UIDocumentPickerDelegate {
+
+    // MARK: - Environment
+
+    func languageCode() -> String {
+        guard let first = Locale.preferredLanguages.first else { return "en" }
+        return String(first.prefix(2))
+    }
+
+    func appDirectory() -> String {
+        let url = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url.path
+    }
+
+    func cacheDirectory() -> String {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].path
+    }
+
+    private func mediaDirectory() -> URL {
+        let url = URL(fileURLWithPath: appDirectory()).appendingPathComponent("media", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    // MARK: - Pickers
+
+    private var pickCallback: PickCallback?
+
+    func pickMedia(kind: Int32, callback: PickCallback) {
+        pickCallback = callback
+        guard let top = Self.topViewController() else {
+            finishPick([])
+            return
+        }
+        if kind == 0 {
+            var config = PHPickerConfiguration()
+            config.selectionLimit = 0
+            config.filter = .any(of: [.videos, .images])
+            config.preferredAssetRepresentationMode = .current
+            let picker = PHPickerViewController(configuration: config)
+            picker.delegate = self
+            top.present(picker, animated: true)
+        } else {
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.audio], asCopy: true)
+            picker.allowsMultipleSelection = true
+            picker.delegate = self
+            top.present(picker, animated: true)
+        }
+    }
+
+    private func finishPick(_ paths: [String]) {
+        let cb = pickCallback
+        pickCallback = nil
+        cb?.onPicked(paths: paths)
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        picker.dismiss(animated: true)
+        if results.isEmpty { finishPick([]); return }
+        let dir = mediaDirectory()
+        let group = DispatchGroup()
+        let lock = NSLock()
+        var paths = [String?](repeating: nil, count: results.count)
+        let stamp = Int(Date().timeIntervalSince1970 * 1000)
+        for (i, result) in results.enumerated() {
+            let provider = result.itemProvider
+            let isMovie = provider.hasItemConformingToTypeIdentifier(UTType.movie.identifier)
+            let type = isMovie ? UTType.movie : UTType.image
+            group.enter()
+            provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { url, _ in
+                defer { group.leave() }
+                guard let url = url else { return }
+                let ext = url.pathExtension.isEmpty ? (isMovie ? "mov" : "jpg") : url.pathExtension.lowercased()
+                let dest = dir.appendingPathComponent("\(stamp)_\(i).\(ext)")
+                do {
+                    try? FileManager.default.removeItem(at: dest)
+                    try FileManager.default.copyItem(at: url, to: dest)
+                    lock.lock(); paths[i] = dest.path; lock.unlock()
+                } catch {}
+            }
+        }
+        group.notify(queue: .main) { [weak self] in self?.finishPick(paths.compactMap { $0 }) }
+    }
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        let dir = mediaDirectory()
+        let stamp = Int(Date().timeIntervalSince1970 * 1000)
+        var paths: [String] = []
+        for (i, url) in urls.enumerated() {
+            let access = url.startAccessingSecurityScopedResource()
+            defer { if access { url.stopAccessingSecurityScopedResource() } }
+            let ext = url.pathExtension.isEmpty ? "m4a" : url.pathExtension.lowercased()
+            let dest = dir.appendingPathComponent("\(stamp)_\(i).\(ext)")
+            if (try? FileManager.default.copyItem(at: url, to: dest)) != nil { paths.append(dest.path) }
+        }
+        finishPick(paths)
+    }
+
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        finishPick([])
+    }
+
+    private static func topViewController() -> UIViewController? {
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
+        var vc = (windows.first { $0.isKeyWindow } ?? windows.first)?.rootViewController
+        while let presented = vc?.presentedViewController { vc = presented }
+        return vc
+    }
+
+    // MARK: - Probing and decoding
+
+    private static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "gif", "webp", "bmp", "tif", "tiff"]
+
+    func probe(path: String) -> IosMediaInfo? {
+        let url = URL(fileURLWithPath: path)
+        if Self.imageExtensions.contains(url.pathExtension.lowercased()) {
+            guard let img = UIImage(contentsOfFile: path) else { return nil }
+            return IosMediaInfo(kind: 1, durationMs: 0,
+                                width: Int32(img.size.width * img.scale), height: Int32(img.size.height * img.scale), hasAudio: false)
+        }
+        let asset = AVURLAsset(url: url)
+        let seconds = CMTimeGetSeconds(asset.duration)
+        guard seconds.isFinite, seconds > 0 else { return nil }
+        let hasAudio = !asset.tracks(withMediaType: .audio).isEmpty
+        if let video = asset.tracks(withMediaType: .video).first {
+            let size = video.naturalSize.applying(video.preferredTransform)
+            return IosMediaInfo(kind: 0, durationMs: Int64(seconds * 1000),
+                                width: Int32(abs(size.width)), height: Int32(abs(size.height)), hasAudio: hasAudio)
+        }
+        return IosMediaInfo(kind: 2, durationMs: Int64(seconds * 1000), width: 0, height: 0, hasAudio: hasAudio)
+    }
+
+    private final class Generator {
+        let generator: AVAssetImageGenerator
+        let lock = NSLock()
+        init(path: String) {
+            generator = AVAssetImageGenerator(asset: AVURLAsset(url: URL(fileURLWithPath: path)))
+            generator.appliesPreferredTrackTransform = true
+        }
+    }
+
+    private let generatorsLock = NSLock()
+    private var generators: [String: Generator] = [:]
+
+    private func generator(for path: String) -> Generator {
+        generatorsLock.lock()
+        defer { generatorsLock.unlock() }
+        if let g = generators[path] { return g }
+        if generators.count > 12 { generators.removeAll() }
+        let g = Generator(path: path)
+        generators[path] = g
+        return g
+    }
+
+    func videoFrame(path: String, timeMs: Int64, maxSide: Int32, exact: Bool) -> Data? {
+        let g = generator(for: path)
+        g.lock.lock()
+        defer { g.lock.unlock() }
+        g.generator.maximumSize = CGSize(width: CGFloat(maxSide), height: CGFloat(maxSide))
+        let tolerance = exact ? CMTime.zero : CMTime(value: 1, timescale: 4)
+        g.generator.requestedTimeToleranceBefore = tolerance
+        g.generator.requestedTimeToleranceAfter = tolerance
+        guard let cg = try? g.generator.copyCGImage(at: CMTime(value: timeMs, timescale: 1000), actualTime: nil) else { return nil }
+        return UIImage(cgImage: cg).jpegData(compressionQuality: exact ? 0.95 : 0.8)
+    }
+
+    func loadImage(path: String, maxSide: Int32) -> Data? {
+        guard let img = UIImage(contentsOfFile: path) else { return nil }
+        let w = img.size.width, h = img.size.height
+        let s = min(1, CGFloat(maxSide) / max(w, h))
+        let size = CGSize(width: max(1, (w * s).rounded()), height: max(1, (h * s).rounded()))
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let out = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            img.draw(in: CGRect(origin: .zero, size: size))
+        }
+        return out.pngData()
+    }
+
+    func decodeAudio(path: String) -> Data? {
+        let asset = AVURLAsset(url: URL(fileURLWithPath: path))
+        guard let track = asset.tracks(withMediaType: .audio).first,
+              let reader = try? AVAssetReader(asset: asset) else { return nil }
+        let settings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: 44100,
+            AVNumberOfChannelsKey: 2,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ]
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: settings)
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { return nil }
+        reader.add(output)
+        guard reader.startReading() else { return nil }
+        var data = Data()
+        while let sample = output.copyNextSampleBuffer() {
+            guard let block = CMSampleBufferGetDataBuffer(sample) else { continue }
+            let length = CMBlockBufferGetDataLength(block)
+            var chunk = Data(count: length)
+            chunk.withUnsafeMutableBytes { ptr in
+                _ = CMBlockBufferCopyDataBytes(block, atOffset: 0, dataLength: length, destination: ptr.baseAddress!)
+            }
+            data.append(chunk)
+        }
+        return data.isEmpty ? nil : data
+    }
+
+    // MARK: - Writer
+
+    private var writer: AVAssetWriter?
+    private var videoInput: AVAssetWriterInput?
+    private var audioInput: AVAssetWriterInput?
+    private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
+    private var audioFormat: CMAudioFormatDescription?
+    private var writerWidth = 0
+    private var writerHeight = 0
+    private var videoFinished = false
+
+    func startWriter(path: String, width: Int32, height: Int32, fps: Int32, bitrate: Int32, withAudio: Bool) -> Bool {
+        let url = URL(fileURLWithPath: path)
+        try? FileManager.default.removeItem(at: url)
+        guard let w = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return false }
+        let videoSettings: [String: Any] = [
+            AVVideoCodecKey: AVVideoCodecType.h264,
+            AVVideoWidthKey: Int(width),
+            AVVideoHeightKey: Int(height),
+            AVVideoCompressionPropertiesKey: [
+                AVVideoAverageBitRateKey: Int(bitrate),
+                AVVideoExpectedSourceFrameRateKey: Int(fps),
+                AVVideoMaxKeyFrameIntervalKey: Int(fps),
+                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+            ] as [String: Any],
+        ]
+        let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+        vIn.expectsMediaDataInRealTime = false
+        let attributes: [String: Any] = [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey as String: Int(width),
+            kCVPixelBufferHeightKey as String: Int(height),
+        ]
+        let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: vIn, sourcePixelBufferAttributes: attributes)
+        guard w.canAdd(vIn) else { return false }
+        w.add(vIn)
+
+        var aIn: AVAssetWriterInput?
+        if withAudio {
+            let audioSettings: [String: Any] = [
+                AVFormatIDKey: kAudioFormatMPEG4AAC,
+                AVSampleRateKey: 44100,
+                AVNumberOfChannelsKey: 2,
+                AVEncoderBitRateKey: 192_000,
+            ]
+            let a = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+            a.expectsMediaDataInRealTime = false
+            if w.canAdd(a) { w.add(a); aIn = a }
+            var asbd = AudioStreamBasicDescription(
+                mSampleRate: 44100, mFormatID: kAudioFormatLinearPCM,
+                mFormatFlags: kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
+                mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4,
+                mChannelsPerFrame: 2, mBitsPerChannel: 16, mReserved: 0)
+            var format: CMAudioFormatDescription?
+            CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &asbd, layoutSize: 0, layout: nil,
+                                           magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &format)
+            audioFormat = format
+        }
+        guard w.startWriting() else { return false }
+        w.startSession(atSourceTime: .zero)
+        writer = w
+        videoInput = vIn
+        audioInput = aIn
+        adaptor = ad
+        writerWidth = Int(width)
+        writerHeight = Int(height)
+        videoFinished = false
+        return true
+    }
+
+    private func waitUntilReady(_ input: AVAssetWriterInput, timeout: TimeInterval) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !input.isReadyForMoreMediaData {
+            if writer?.status == .failed || Date() > deadline { return false }
+            usleep(2000)
+        }
+        return true
+    }
+
+    func appendVideoFrame(bgra: Data, ptsUs: Int64) -> Bool {
+        guard let w = writer, let input = videoInput, let ad = adaptor else { return false }
+        guard waitUntilReady(input, timeout: 15) else { return false }
+        var out: CVPixelBuffer?
+        if let pool = ad.pixelBufferPool {
+            CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
+        } else {
+            CVPixelBufferCreate(nil, writerWidth, writerHeight, kCVPixelFormatType_32BGRA, nil, &out)
+        }
+        guard let pb = out else { return false }
+        CVPixelBufferLockBaseAddress(pb, [])
+        if let dst = CVPixelBufferGetBaseAddress(pb) {
+            let dstRow = CVPixelBufferGetBytesPerRow(pb)
+            let srcRow = writerWidth * 4
+            bgra.withUnsafeBytes { (src: UnsafeRawBufferPointer) in
+                guard let base = src.baseAddress else { return }
+                for y in 0..<writerHeight {
+                    memcpy(dst + y * dstRow, base + y * srcRow, srcRow)
+                }
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(pb, [])
+        let ok = ad.append(pb, withPresentationTime: CMTime(value: ptsUs, timescale: 1_000_000))
+        return ok && w.status != .failed
+    }
+
+    func appendAudio(pcm: Data, startFrame: Int64) -> Bool {
+        guard let input = audioInput, let format = audioFormat, !pcm.isEmpty else { return true }
+        guard waitUntilReady(input, timeout: 0.05) else { return false }
+        var block: CMBlockBuffer?
+        guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: pcm.count,
+                                                 blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
+                                                 dataLength: pcm.count, flags: 0, blockBufferOut: &block) == kCMBlockBufferNoErr,
+              let buffer = block else { return true }
+        let copied = pcm.withUnsafeBytes { ptr -> OSStatus in
+            CMBlockBufferReplaceDataBytes(with: ptr.baseAddress!, blockBuffer: buffer, offsetIntoDestination: 0, dataLength: pcm.count)
+        }
+        guard copied == kCMBlockBufferNoErr else { return true }
+        var sample: CMSampleBuffer?
+        let status = CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+            allocator: kCFAllocatorDefault, dataBuffer: buffer, formatDescription: format,
+            sampleCount: pcm.count / 4, presentationTimeStamp: CMTime(value: startFrame, timescale: 44100),
+            packetDescriptions: nil, sampleBufferOut: &sample)
+        guard status == noErr, let s = sample else { return true }
+        input.append(s)
+        return true
+    }
+
+    func markVideoFinished() {
+        guard !videoFinished, writer?.status == .writing else { return }
+        videoInput?.markAsFinished()
+        videoFinished = true
+    }
+
+    func finishWriter() -> Bool {
+        guard let w = writer else { return false }
+        if w.status == .writing {
+            markVideoFinished()
+            audioInput?.markAsFinished()
+            let done = DispatchSemaphore(value: 0)
+            w.finishWriting { done.signal() }
+            done.wait()
+        }
+        let ok = w.status == .completed
+        resetWriter()
+        return ok
+    }
+
+    func cancelWriter() {
+        if writer?.status == .writing { writer?.cancelWriting() }
+        resetWriter()
+    }
+
+    private func resetWriter() {
+        writer = nil
+        videoInput = nil
+        audioInput = nil
+        adaptor = nil
+        audioFormat = nil
+    }
+
+    func saveToPhotos(path: String) -> Bool {
+        let wait = DispatchSemaphore(value: 0)
+        var status = PHAuthorizationStatus.notDetermined
+        PHPhotoLibrary.requestAuthorization(for: .addOnly) { s in
+            status = s
+            wait.signal()
+        }
+        wait.wait()
+        guard status == .authorized || status == .limited else { return false }
+        var saved = false
+        PHPhotoLibrary.shared().performChanges({
+            PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: URL(fileURLWithPath: path))
+        }) { success, _ in
+            saved = success
+            wait.signal()
+        }
+        wait.wait()
+        if saved { try? FileManager.default.removeItem(atPath: path) }
+        return saved
+    }
+
+    // MARK: - Files
+
+    private func ensureParent(_ path: String) {
+        let parent = URL(fileURLWithPath: path).deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
+    }
+
+    func readText(path: String) -> String? { try? String(contentsOfFile: path, encoding: .utf8) }
+
+    func writeText(path: String, text: String) {
+        ensureParent(path)
+        try? text.write(toFile: path, atomically: true, encoding: .utf8)
+    }
+
+    func writeData(path: String, data: Data) {
+        ensureParent(path)
+        try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
+    }
+
+    func listFiles(dir: String) -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [] }
+
+    func deleteFile(path: String) { try? FileManager.default.removeItem(atPath: path) }
+
+    // MARK: - Preview audio
+
+    private var player: AVAudioPlayer?
+
+    func audioLoad(path: String) {
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+        try? AVAudioSession.sharedInstance().setActive(true)
+        player = try? AVAudioPlayer(contentsOf: URL(fileURLWithPath: path))
+        player?.prepareToPlay()
+    }
+
+    func audioPlay(fromMs: Int64) {
+        guard let p = player else { return }
+        p.currentTime = TimeInterval(fromMs) / 1000
+        p.play()
+    }
+
+    func audioPause() { player?.pause() }
+}
