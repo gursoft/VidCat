@@ -123,9 +123,11 @@ private class IosEncoder(private val bridge: IosBridge, private val audio: Audio
     private var audioFrames = 0L
     private var pending: ShortArray? = null
 
-    override suspend fun writeFrame(argb: IntArray, ptsUs: Long) = withContext(Dispatchers.Default) {
-        if (!bridge.appendVideoFrame(argb.toBgraNSData(), ptsUs)) error("video frame")
-        feedAudio(until = (ptsUs + 300_000) * SAMPLE_RATE / 1_000_000)
+    override suspend fun writeFrame(argb: IntArray, ptsUs: Long) {
+        withContext(Dispatchers.Default) {
+            if (!bridge.appendVideoFrame(argb.toBgraNSData(), ptsUs)) error("video frame")
+            feedAudio(until = (ptsUs + 300_000) * SAMPLE_RATE / 1_000_000)
+        }
     }
 
     /** Sends audio up to [until]; a chunk the writer refuses is kept and retried next time. Returns false if it stopped early. */
