@@ -77,7 +77,7 @@ class Compositor(
 
     fun draw(scope: DrawScope, project: Project, t: Long, selectedId: Long? = null) = with(scope) {
         bounds.clear()
-        maxSide = (max(size.width, size.height)).toInt().coerceIn(64, 4096)
+        maxSide = (max(size.width, size.height)).toInt().coerceIn(64, if (preview) 720 else 4096)
         val visual = project.tracks.filter { it.kind == com.gursoft.vidcat.model.TrackKind.Visual && !it.hidden }
 
         drawBackground(project, t)

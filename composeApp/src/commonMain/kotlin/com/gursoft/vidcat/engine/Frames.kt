@@ -40,10 +40,12 @@ class FrameProvider(private val platform: Platform, private val scope: Coroutine
     var version by mutableIntStateOf(0)
         private set
 
-    /** Insertion-ordered map used as an LRU: hits are moved to the end, the oldest entry is dropped. */
+    /** Insertion-ordered map used as an LRU: hits are moved to the end, the oldest entries are dropped. */
     private val cache = LinkedHashMap<String, ImageBitmap>()
+    private var cacheBytes = 0L
     private val lastFor = HashMap<String, ImageBitmap>()
     private val pending = HashSet<String>()
+    private var pendingLarge = 0
     private val decoders = Semaphore(2)
 
     override fun video(path: String, srcMs: Long, maxSide: Int, chroma: ChromaKey?, exact: Boolean): ImageBitmap? {
@@ -59,19 +61,36 @@ class FrameProvider(private val platform: Platform, private val scope: Coroutine
         video(path, srcMs, maxSide, chroma, exact = true)
     }
 
+    private fun bytesOf(b: ImageBitmap) = b.width.toLong() * b.height * 4
+
     private fun lookup(r: FrameRequest): ImageBitmap? {
         cache.remove(r.key)?.let { hit ->
             cache[r.key] = hit
             return hit
         }
         val streamKey = "${r.path}|${r.maxSide}|${r.chroma?.takeIf { it.enabled }?.hashCode() ?: 0}"
+        val large = r.maxSide > 200
+        // While scrubbing, every position asks for a new full-size frame. Only a few large decodes
+        // may be queued at once; later requests are retried on the next redraw, so the newest
+        // position wins and memory stays bounded.
+        if (large && pendingLarge >= 2) return lastFor[streamKey]
         if (pending.add(r.key)) {
+            if (large) pendingLarge++
             scope.launch {
-                val bmp = decoders.withPermit { runCatching { loadFrame(platform, r) }.getOrNull() }
-                pending.remove(r.key)
+                val bmp = try {
+                    decoders.withPermit { runCatching { loadFrame(platform, r) }.getOrNull() }
+                } finally {
+                    pending.remove(r.key)
+                    if (large) pendingLarge--
+                }
                 if (bmp != null) {
+                    cache.remove(r.key)?.let { cacheBytes -= bytesOf(it) }
                     cache[r.key] = bmp
-                    while (cache.size > 160) cache.remove(cache.keys.first())
+                    cacheBytes += bytesOf(bmp)
+                    while (cache.size > 1 && (cacheBytes > MAX_CACHE_BYTES || cache.size > 240)) {
+                        val oldest = cache.keys.first()
+                        cache.remove(oldest)?.let { cacheBytes -= bytesOf(it) }
+                    }
                     lastFor[streamKey] = bmp
                     version++
                 }
@@ -80,8 +99,13 @@ class FrameProvider(private val platform: Platform, private val scope: Coroutine
         return lastFor[streamKey]
     }
 
+    private companion object {
+        const val MAX_CACHE_BYTES = 80L * 1024 * 1024
+    }
+
     fun clear() {
         cache.clear()
+        cacheBytes = 0
         lastFor.clear()
     }
 }
