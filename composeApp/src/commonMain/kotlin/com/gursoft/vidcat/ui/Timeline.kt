@@ -69,11 +69,15 @@ private class RowLayout(val track: Track, val index: Int, val top: Float, val he
     val bottom get() = top + height
 }
 
-private class TimelineLayout(density: Density, val width: Float, val project: Project, scroll: Float, zoomDpPerSec: Float) {
+private class TimelineLayout(density: Density, val width: Float, val project: Project, scroll: Float, zoomDpPerSec: Float, now: Long) {
     val header = with(density) { 44.dp.toPx() }
     val ruler = with(density) { 24.dp.toPx() }
     val pps = with(density) { zoomDpPerSec.dp.toPx() }
-    val cx = header + (width - header) / 2f
+    /**
+     * Playhead x. Near the start the timeline stays flush with the left edge and the playhead
+     * walks right from 0:00; once it reaches the middle it stays there and the tracks slide.
+     */
+    val cx = header + min((width - header) / 2f, now.coerceAtLeast(0) / 1000f * pps)
     val handleW = with(density) { 12.dp.toPx() }
     val rows: List<RowLayout>
     val contentHeight: Float
@@ -120,7 +124,7 @@ fun Timeline(state: EditorState, frames: FrameProvider, audio: AudioCache, modif
         modifier.pointerInput(state) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
-                val l = TimelineLayout(this, size.width.toFloat(), state.project, scroll, state.zoomDpPerSec)
+                val l = TimelineLayout(this, size.width.toFloat(), state.project, scroll, state.zoomDpPerSec, state.timeMs)
                 val pos = down.position
                 val now = state.timeMs
 
@@ -190,6 +194,11 @@ fun Timeline(state: EditorState, frames: FrameProvider, audio: AudioCache, modif
 
                 when (kind) {
                     Gesture.Tap -> {
+                        if (pos.y < l.ruler) {
+                            state.playing = false
+                            state.timeMs = l.time(pos.x, now).coerceIn(0L, state.durationMs)
+                            return@awaitEachGesture
+                        }
                         // Transition markers sit on the cuts of the main track.
                         val main = l.rows.firstOrNull { it.track.main }
                         if (main != null && pos.y in main.top..main.bottom) {
@@ -242,7 +251,7 @@ fun Timeline(state: EditorState, frames: FrameProvider, audio: AudioCache, modif
                         if (track.main) {
                             state.reorderMain(clip.id, clip.startMs + clip.durationMs / 2 + (totalX / l.pps * 1000f).toLong())
                         } else {
-                            val target = TimelineLayout(this, size.width.toFloat(), state.project, scroll, state.zoomDpPerSec).rowAt(lastY)
+                            val target = TimelineLayout(this, size.width.toFloat(), state.project, scroll, state.zoomDpPerSec, state.timeMs).rowAt(lastY)
                             if (target != null && target.track.id != track.id) state.moveToTrack(clip.id, target.index)
                         }
                         dragClipId = null
@@ -260,8 +269,13 @@ fun Timeline(state: EditorState, frames: FrameProvider, audio: AudioCache, modif
                             if (zoom != 1f) state.zoomDpPerSec = (state.zoomDpPerSec * zoom).coerceIn(6f, 800f)
                             val pan = ev.calculatePan()
                             val pps = state.zoomDpPerSec * density
-                            state.timeMs = (state.timeMs - (pan.x / pps * 1000f).toLong()).coerceIn(0L, state.durationMs)
-                            val lay = TimelineLayout(this, size.width.toFloat(), state.project, 0f, state.zoomDpPerSec)
+                            val center = 44.dp.toPx() + (size.width - 44.dp.toPx()) / 2f
+                            val flush = TimelineLayout(this, size.width.toFloat(), state.project, 0f, state.zoomDpPerSec, state.timeMs).cx < center - 1f
+                            // Near 0:00 the tracks stay put and the playhead follows the finger;
+                            // past the middle the tracks slide under a fixed playhead.
+                            val delta = (pan.x / pps * 1000f).toLong()
+                            state.timeMs = (if (flush) state.timeMs + delta else state.timeMs - delta).coerceIn(0L, state.durationMs)
+                            val lay = TimelineLayout(this, size.width.toFloat(), state.project, 0f, state.zoomDpPerSec, state.timeMs)
                             val maxScroll = (lay.contentHeight - size.height).coerceAtLeast(0f)
                             scroll = (scroll - pan.y).coerceIn(0f, maxScroll)
                             ev.changes.forEach { if (it.positionChanged()) it.consume() }
@@ -275,7 +289,7 @@ fun Timeline(state: EditorState, frames: FrameProvider, audio: AudioCache, modif
         audio.version
         val project = state.project
         val now = state.timeMs
-        val l = TimelineLayout(this, size.width, project, scroll, state.zoomDpPerSec)
+        val l = TimelineLayout(this, size.width, project, scroll, state.zoomDpPerSec, now)
 
         drawRect(Palette.Slate)
         clipRect(l.header, l.ruler, size.width, size.height) {
