@@ -40,26 +40,20 @@ jobs:
         with:
           name: VidCat-ipa-unsigned
           path: VidCat-unsigned.ipa
-      - name: Archive, sign and upload to App Store Connect
+      - name: Check the App Store Connect API key
         if: ${{ env.ASC_KEY_ID != '' }}
         run: |
-          mkdir -p ~/private_keys
-          echo "$ASC_KEY_P8" > ~/private_keys/AuthKey_$ASC_KEY_ID.p8
-          AUTH="-allowProvisioningUpdates -authenticationKeyPath $HOME/private_keys/AuthKey_$ASC_KEY_ID.p8 -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID"
+          echo "key id length: ${#ASC_KEY_ID}, issuer id length: ${#ASC_ISSUER_ID}, p8 length: ${#ASC_KEY_P8}"
+          case "$ASC_KEY_P8" in *"BEGIN PRIVATE KEY"*) echo "p8 has BEGIN line";; *) echo "p8 has NO BEGIN line";; esac
+          gem install jwt --no-document >/dev/null
+          TOKEN=$(ruby -e 'require "jwt"; require "openssl"; k = OpenSSL::PKey::EC.new(ENV["ASC_KEY_P8"].gsub("\\n", "\n")); now = Time.now.to_i; puts JWT.encode({iss: ENV["ASC_ISSUER_ID"], iat: now, exp: now + 600, aud: "appstoreconnect-v1"}, k, "ES256", {kid: ENV["ASC_KEY_ID"]})')
+          CODE=$(curl -s -o /tmp/asc.json -w "%{http_code}" -H "Authorization: Bearer $TOKEN" "https://api.appstoreconnect.apple.com/v1/apps?filter%5BbundleId%5D=com.gursoft.vidcat")
+          echo "App Store Connect API answered HTTP $CODE"
+          head -c 600 /tmp/asc.json; echo
+      - name: Sign and upload to TestFlight
+        if: ${{ env.ASC_KEY_ID != '' }}
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
           cd iosApp
-          xcodebuild -project iosApp.xcodeproj -scheme iosApp -configuration Release \
-            -destination 'generic/platform=iOS' -archivePath build/VidCat.xcarchive \
-            CURRENT_PROJECT_VERSION=${{ github.run_number }} $AUTH archive
-          cat > ExportOptions.plist <<'PLIST'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0"><dict>
-            <key>method</key><string>app-store-connect</string>
-            <key>destination</key><string>upload</string>
-            <key>teamID</key><string>RHDXYR8W8H</string>
-            <key>signingStyle</key><string>automatic</string>
-            <key>uploadSymbols</key><true/>
-          </dict></plist>
-          PLIST
-          xcodebuild -exportArchive -archivePath build/VidCat.xcarchive -exportOptionsPlist ExportOptions.plist \
-            -exportPath build/export $AUTH
+          fastlane beta
