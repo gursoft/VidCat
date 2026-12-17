@@ -1,0 +1,34 @@
+name: App Store Connect key check
+
+on:
+  workflow_dispatch:
+  push:
+    paths: [.github/workflows/asc-key-check.yml]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - name: Try the key as a team key and as an individual key
+        run: |
+          sudo gem install jwt --no-document >/dev/null
+          echo "key id: ${#ASC_KEY_ID} chars, issuer: ${#ASC_ISSUER_ID} chars, p8: ${#ASC_KEY_P8} chars"
+          echo "key id is uppercase alphanumeric: $( [[ "$ASC_KEY_ID" =~ ^[A-Z0-9]{10}$ ]] && echo yes || echo no )"
+          echo "issuer looks like a UUID: $( [[ "$ASC_ISSUER_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] && echo yes || echo no )"
+          echo "p8 has leading/trailing spaces: $( [[ "$ASC_KEY_P8" != "$(echo "$ASC_KEY_P8" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')" ]] && echo yes || echo no )"
+          for mode in team individual; do
+            TOKEN=$(MODE=$mode ruby -e '
+              require "jwt"; require "openssl"
+              k = OpenSSL::PKey::EC.new(ENV["ASC_KEY_P8"].gsub("\\n", "\n").strip)
+              now = Time.now.to_i
+              claims = {iat: now, exp: now + 600, aud: "appstoreconnect-v1"}
+              ENV["MODE"] == "team" ? claims[:iss] = ENV["ASC_ISSUER_ID"].strip : claims[:sub] = "user"
+              puts JWT.encode(claims, k, "ES256", {kid: ENV["ASC_KEY_ID"].strip, typ: "JWT"})' 2>&1)
+            CODE=$(curl -s -o /tmp/r.json -w "%{http_code}" -H "Authorization: Bearer $TOKEN" "https://api.appstoreconnect.apple.com/v1/apps?limit=5")
+            echo "$mode key -> HTTP $CODE"
+            if [ "$CODE" = "200" ]; then python3 -c "import json; print([a['attributes']['bundleId'] for a in json.load(open('/tmp/r.json'))['data']])"; fi
+          done
