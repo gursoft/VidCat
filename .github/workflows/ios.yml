@@ -50,10 +50,29 @@ jobs:
           CODE=$(curl -s -o /tmp/asc.json -w "%{http_code}" -H "Authorization: Bearer $TOKEN" "https://api.appstoreconnect.apple.com/v1/apps?filter%5BbundleId%5D=com.gursoft.vidcat")
           echo "App Store Connect API answered HTTP $CODE"
           head -c 600 /tmp/asc.json; echo
-      - name: Sign and upload to TestFlight
+      - name: Archive and upload to TestFlight (Apple cloud signing)
         if: ${{ env.ASC_KEY_ID != '' }}
-        env:
-          BUILD_NUMBER: ${{ github.run_number }}
         run: |
+          mkdir -p ~/private_keys
+          printf '%s\n' "$ASC_KEY_P8" > ~/private_keys/AuthKey_$ASC_KEY_ID.p8
+          AUTH="-allowProvisioningUpdates -authenticationKeyPath $HOME/private_keys/AuthKey_$ASC_KEY_ID.p8 -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID"
           cd iosApp
-          fastlane beta
+          # Archive unsigned; the export step signs with Apple-managed distribution
+          # credentials, so CI never creates certificates in the account.
+          xcodebuild -project iosApp.xcodeproj -scheme iosApp -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/VidCat.xcarchive \
+            CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=${{ github.run_number }} archive
+          cat > ExportOptions.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>RHDXYR8W8H</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>uploadSymbols</key><true/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath build/VidCat.xcarchive \
+            -exportOptionsPlist ExportOptions.plist -exportPath build/export $AUTH
