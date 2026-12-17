@@ -182,12 +182,13 @@ fun EditorScreen(
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
         val landscape = maxWidth > maxHeight
+        val availableHeight = maxHeight
         if (!landscape) {
             Column(Modifier.fillMaxSize()) {
                 TopBar(state, onBack, { renaming = true }, { state.playing = false; showExport = true })
                 PreviewView(state, frames, Modifier.weight(1f).fillMaxWidth().padding(horizontal = 8.dp))
                 Transport(state)
-                Timeline(state, frames, audio, Modifier.fillMaxWidth().height(if (maxHeight < 700.dp) 170.dp else 210.dp))
+                Timeline(state, frames, audio, Modifier.fillMaxWidth().height(if (availableHeight < 700.dp) 170.dp else 210.dp))
                 HorizontalDivider(color = Palette.Rule, thickness = 1.dp)
                 ToolArea(state, landscape = false, onPick = ::pick)
             }
@@ -204,7 +205,7 @@ fun EditorScreen(
                     }
                 }
                 HorizontalDivider(color = Palette.Rule, thickness = 1.dp)
-                Timeline(state, frames, audio, Modifier.fillMaxWidth().height((maxHeight * 0.34f).coerceIn(130.dp, 220.dp)))
+                Timeline(state, frames, audio, Modifier.fillMaxWidth().height((availableHeight * 0.34f).coerceIn(130.dp, 220.dp)))
             }
         }
 
