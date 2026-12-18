@@ -63,6 +63,7 @@ import com.gursoft.vidcat.model.FormatPreset
 import com.gursoft.vidcat.model.Network
 import com.gursoft.vidcat.model.StickerKind
 import com.gursoft.vidcat.model.TextColors
+import androidx.compose.material.icons.rounded.GraphicEq
 import com.gursoft.vidcat.model.TickerTemplate
 import com.gursoft.vidcat.model.Transform
 import com.gursoft.vidcat.model.TransitionType
@@ -272,6 +273,19 @@ private fun TransitionPanel(state: EditorState) {
         SmallAction(Icons.Rounded.Add, t("Süreyi uygula", "Apply length"), { state.setTransition(id, tr.type, (dur * 1000).toLong()) })
         SmallAction(Icons.Rounded.DoneAll, t("Tümüne uygula", "Apply to all"), { state.setTransition(id, tr.type, (dur * 1000).toLong(), toAll = true) })
     }
+    if (tr.type == TransitionType.DipColor) {
+        SectionLabel(t("Geçiş rengi", "Color"))
+        ColorDots((listOf(0xFFF26B1D, 0xFF000000, 0xFFFFFFFF) + AccentColors).distinct(), tr.color) { c -> state.setTransitionColor(id, c) }
+    }
+    SectionLabel(t("Ses geçişi", "Sound at the cut"))
+    SmallAction(Icons.Rounded.GraphicEq, t("Sesleri yumuşak geçir", "Crossfade sound"), { state.crossfadeAudioAtCut(id, (dur * 1000).toLong()) })
+    Text(
+        t(
+            "J-kesmesi için sonraki sahnenin ses klibini sola, L-kesmesi için önceki sahnenin sesini sağa uzat. Ses görüntüden ayrı olduğu için ikisi bağımsız kesilir.",
+            "For a J-cut, drag the next scene's sound clip to start earlier; for an L-cut, let the previous scene's sound run longer. Sound is separate from the picture, so each is cut on its own.",
+        ),
+        style = MaterialTheme.typography.bodySmall, color = Palette.TextLo, modifier = Modifier.padding(vertical = 6.dp),
+    )
 }
 
 @Composable

@@ -91,20 +91,20 @@ enum class FilterPreset(private val tr: String, private val en: String) {
 
 @Serializable
 enum class TransitionType(private val tr: String, private val en: String) {
-    None("Yok", "None"),
-    Fade("Geçişli", "Crossfade"),
+    None("Düz kesme", "Cut"),
+    Fade("Çapraz erime", "Cross dissolve"),
     DipBlack("Siyaha", "Dip to black"),
     DipWhite("Beyaza", "Dip to white"),
-    SlideLeft("Kaydır sola", "Slide left"),
-    SlideRight("Kaydır sağa", "Slide right"),
-    SlideUp("Kaydır yukarı", "Slide up"),
+    SlideLeft("İt sola", "Push left"),
+    SlideRight("İt sağa", "Push right"),
+    SlideUp("İt yukarı", "Push up"),
     Wipe("Silme", "Wipe"),
     ZoomIn("Yakınlaş", "Zoom in"),
     ZoomOut("Uzaklaş", "Zoom out"),
     Spin("Döndür", "Spin"),
-    Circle("Daire", "Circle"),
+    Circle("İris", "Iris"),
     Flash("Flaş", "Flash"),
-    SlideDown("Kaydır aşağı", "Slide down"),
+    SlideDown("İt aşağı", "Push down"),
     WipeLeft("Silme sola", "Wipe left"),
     WipeUp("Silme yukarı", "Wipe up"),
     WipeDown("Silme aşağı", "Wipe down"),
@@ -121,8 +121,19 @@ enum class TransitionType(private val tr: String, private val en: String) {
     Glitch("Bozulma", "Glitch"),
     Shake("Sallan", "Shake"),
     ZoomSpin("Dönen zoom", "Zoom spin"),
-    Pull("Çek", "Pull"),
-    Burn("Yanık", "Burn");
+    Pull("Üstüne kaydır", "Slide over"),
+    Burn("Yanık", "Burn"),
+    FilmDissolve("Film erime", "Film dissolve"),
+    DipColor("Renge geçiş", "Dip to color"),
+    LumaFade("Işıkla erime", "Luma fade"),
+    IrisSquare("Kare iris", "Square iris"),
+    DoorsVertical("Kapı dikey", "Doors vertical"),
+    PagePeel("Sayfa çevir", "Page peel"),
+    WhipPan("Hızlı savur", "Whip pan"),
+    BlurFade("Bulanık geçiş", "Blur"),
+    LightLeak("Işık sızması", "Light leak"),
+    Flip("Kart çevir", "Flip"),
+    Cube("Küp", "3D cube");
 
     val label get() = t(tr, en)
     /** The first five are free; the rest need Pro. */

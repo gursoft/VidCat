@@ -579,9 +579,31 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
                 if (!isLast && (toAll || c.id == clipId)) {
                     val next = main.clips[i + 1]
                     val maxD = min(c.durationMs, next.durationMs).coerceAtLeast(100)
-                    c.copy(transition = Transition(type, durationMs.coerceIn(100, maxD)))
+                    c.copy(transition = c.transition.copy(type = type, durationMs = durationMs.coerceIn(100, maxD)))
                 } else c
             }))
+        }
+    }
+
+    fun setTransitionColor(clipId: Long, color: Long) = updateClip(clipId) { it.copy(transition = it.transition.copy(color = color)) }
+
+    /**
+     * Softens the sound at the cut after [clipId]: separated sound that ends there fades out and
+     * sound that starts there fades in, so there's no click or sudden silence.
+     */
+    fun crossfadeAudioAtCut(clipId: Long, ms: Long) {
+        val cut = project.find(clipId)?.endMs ?: return
+        edit { p ->
+            p.copy(tracks = p.tracks.map { tr ->
+                if (tr.main) tr else tr.copy(clips = tr.clips.map { c ->
+                    when {
+                        c.type != ClipType.Audio && c.type != ClipType.Video -> c
+                        abs(c.endMs - cut) <= 150 -> c.copy(audio = c.audio.copy(fadeOutMs = min(ms, c.durationMs / 2)))
+                        abs(c.startMs - cut) <= 150 -> c.copy(audio = c.audio.copy(fadeInMs = min(ms, c.durationMs / 2)))
+                        else -> c
+                    }
+                })
+            })
         }
     }
 

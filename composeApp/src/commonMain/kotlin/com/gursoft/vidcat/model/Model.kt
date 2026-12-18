@@ -52,7 +52,12 @@ data class AudioFx(
 )
 
 @Serializable
-data class Transition(val type: TransitionType = TransitionType.None, val durationMs: Long = 600)
+data class Transition(
+    val type: TransitionType = TransitionType.None,
+    val durationMs: Long = 600,
+    /** For "dip to color": the color the picture passes through. */
+    val color: Long = 0xFFF26B1D,
+)
 
 @Serializable
 data class Anim(

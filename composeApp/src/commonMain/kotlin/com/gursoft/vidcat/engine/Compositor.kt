@@ -41,6 +41,7 @@ import com.gursoft.vidcat.model.TransitionType
 import com.gursoft.vidcat.t
 import kotlin.math.PI
 import kotlin.math.abs
+import androidx.compose.ui.graphics.BlendMode
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
@@ -61,6 +62,8 @@ private data class Fx(
     val wipe: Float = Float.NaN,
     /** Any other shape the element is visible through, in canvas coordinates. */
     val mask: Path? = null,
+    /** Extra horizontal squeeze, for flips and the cube. */
+    val scaleX: Float = 1f,
 )
 
 /**
@@ -128,14 +131,15 @@ class Compositor(
             val half = tr.durationMs / 2
             if (t >= cut - half && t < cut + half) {
                 val q = ((t - (cut - half)).toFloat() / tr.durationMs).coerceIn(0f, 1f)
-                drawTransition(project, a, b, t, tr.type, q, selectedId)
+                drawTransition(project, a, b, t, tr, q, selectedId)
                 return
             }
         }
         drawElement(project, clips[i], t, main = true, Fx(), selectedId)
     }
 
-    private fun DrawScope.drawTransition(project: Project, a: Clip, b: Clip, t: Long, type: TransitionType, q: Float, selectedId: Long?) {
+    private fun DrawScope.drawTransition(project: Project, a: Clip, b: Clip, t: Long, tr: com.gursoft.vidcat.model.Transition, q: Float, selectedId: Long?) {
+        val type = tr.type
         val ta = min(t, a.endMs - 1)
         val tb = max(t, b.startMs)
         val e = ease(q)
@@ -237,6 +241,79 @@ class Compositor(
                 val heat = 1f - abs(q - 0.5f) * 2f
                 drawRect(Brush.radialGradient(listOf(Color(0xFFFFE082), Color(0xFFFF6D00), Color(0x00FF3D00)), center = Offset(w / 2, h / 2), radius = hypot(w, h) / 2), alpha = heat * 0.85f)
             }
+            TransitionType.DipColor -> {
+                if (q < 0.5f) drawElement(project, a, ta, true, Fx(), selectedId) else drawElement(project, b, tb, true, Fx(), selectedId)
+                drawRect(Color(tr.color).copy(alpha = (1f - abs(q - 0.5f) * 2f).coerceIn(0f, 1f)))
+            }
+            TransitionType.FilmDissolve -> {
+                // Light adds up like two exposures on film, so the middle runs brighter.
+                drawElement(project, a, ta, true, Fx(alpha = 1f - e), selectedId)
+                withBlend(BlendMode.Plus, e) { drawElement(project, b, tb, true, Fx(), selectedId) }
+            }
+            TransitionType.LumaFade -> {
+                // The bright parts of the new clip come through first, the dark parts last.
+                drawElement(project, a, ta, true, Fx(), selectedId)
+                withBlend(BlendMode.Lighten, (e * 1.6f).coerceAtMost(1f)) { drawElement(project, b, tb, true, Fx(), selectedId) }
+                if (e > 0.5f) drawElement(project, b, tb, true, Fx(alpha = (e - 0.5f) * 2f), selectedId)
+            }
+            TransitionType.LightLeak -> {
+                drawElement(project, a, ta, true, Fx(), selectedId)
+                drawElement(project, b, tb, true, Fx(alpha = e), selectedId)
+                val glow = 1f - abs(q - 0.5f) * 2f
+                val cx = w * (-0.2f + 1.4f * q)
+                drawRect(
+                    Brush.radialGradient(listOf(Color(0xFFFFD180), Color(0xFFFF8A65), Color(0x00FF5252)), center = Offset(cx, h * 0.35f), radius = hypot(w, h) * 0.55f),
+                    alpha = glow * 0.9f, blendMode = BlendMode.Plus,
+                )
+                drawRect(
+                    Brush.radialGradient(listOf(Color(0xFFFFF59D), Color(0x00FFAB40)), center = Offset(w - cx, h * 0.8f), radius = hypot(w, h) * 0.35f),
+                    alpha = glow * 0.6f, blendMode = BlendMode.Plus,
+                )
+            }
+            TransitionType.WhipPan -> {
+                // A fast pan: the old clip whips off to the left, the new one whips in, smeared by motion.
+                if (q < 0.5f) {
+                    val p = q * 2f
+                    ghosts(project, a, ta, dx = -p * p * w * 0.7f, spread = p * w * 0.06f, selectedId = selectedId)
+                } else {
+                    val p = (1f - q) * 2f
+                    ghosts(project, b, tb, dx = p * p * w * 0.7f, spread = p * w * 0.06f, selectedId = selectedId)
+                }
+            }
+            TransitionType.BlurFade -> {
+                val r = (1f - abs(q - 0.5f) * 2f) * min(w, h) * 0.025f
+                val clip = if (q < 0.5f) a else b
+                ghosts(project, clip, if (q < 0.5f) ta else tb, dx = 0f, spread = r, selectedId = selectedId, around = true)
+            }
+            TransitionType.Flip -> {
+                // A card turning over: the old clip narrows to an edge, the new one opens from it.
+                drawRect(Color.Black)
+                val sx = abs(cos(e * PI.toFloat()))
+                if (e < 0.5f) drawElement(project, a, ta, true, Fx(scaleX = sx.coerceAtLeast(0.01f)), selectedId)
+                else drawElement(project, b, tb, true, Fx(scaleX = sx.coerceAtLeast(0.01f)), selectedId)
+            }
+            TransitionType.Cube -> {
+                // Two faces of a turning cube: the old face folds away to the left as the new one swings in.
+                drawRect(Color.Black)
+                drawElement(project, a, ta, true, Fx(scaleX = (1f - e).coerceAtLeast(0.01f), dx = -w / 2f * e), selectedId)
+                drawRect(Color.Black.copy(alpha = 0.35f * e), Offset.Zero, Size(w * (1f - e), h))
+                drawElement(project, b, tb, true, Fx(scaleX = e.coerceAtLeast(0.01f), dx = w / 2f * (1f - e)), selectedId)
+                drawRect(Color.Black.copy(alpha = 0.35f * (1f - e)), Offset(w * (1f - e), 0f), Size(w * e, h))
+            }
+            TransitionType.PagePeel -> {
+                // The old clip curls away from the bottom-right corner like a page.
+                val total = w + h
+                val line = total * (1f - e)
+                drawElement(project, b, tb, true, Fx(), selectedId)
+                val kept = halfPlane(w, h, line, keepBelow = true)
+                drawElement(project, a, ta, true, Fx(mask = kept.toPath()), selectedId)
+                val flap = halfPlane(w, h, line, keepBelow = false).map { (x, y) -> Offset(line - y, line - x) }
+                if (flap.size >= 3) {
+                    val path = flap.toPath()
+                    drawPath(path, Color.Black.copy(alpha = 0.25f), style = androidx.compose.ui.graphics.drawscope.Fill)
+                    drawPath(path, Brush.linearGradient(listOf(Color(0xFFF5F5F5), Color(0xFFBDBDBD)), start = flap.first(), end = Offset(line - h, line - w)))
+                }
+            }
             else -> {
                 // Shape reveals: the new clip shows through a growing shape over the old one.
                 drawElement(project, a, ta, true, Fx(), selectedId)
@@ -245,10 +322,61 @@ class Compositor(
         }
     }
 
+    /** Draws inside a layer that is composited with [mode] at [alpha]. */
+    private fun DrawScope.withBlend(mode: BlendMode, alpha: Float, block: DrawScope.() -> Unit) {
+        val paint = androidx.compose.ui.graphics.Paint().apply { blendMode = mode; this.alpha = alpha.coerceIn(0f, 1f) }
+        drawContext.canvas.saveLayer(Rect(Offset.Zero, size), paint)
+        block()
+        drawContext.canvas.restore()
+    }
+
+    /** A soft smear: the clip drawn several times, slightly shifted, for motion and focus blur. */
+    private fun DrawScope.ghosts(project: Project, c: Clip, t: Long, dx: Float, spread: Float, selectedId: Long?, around: Boolean = false) {
+        drawElement(project, c, t, true, Fx(dx = dx), selectedId)
+        if (spread < 0.5f) return
+        val offsets = if (around) listOf(Offset(-1f, 0f), Offset(1f, 0f), Offset(0f, -1f), Offset(0f, 1f), Offset(-0.7f, -0.7f), Offset(0.7f, 0.7f))
+        else listOf(Offset(-1f, 0f), Offset(-2f, 0f), Offset(1f, 0f), Offset(2f, 0f))
+        for (o in offsets) drawElement(project, c, t, true, Fx(dx = dx + o.x * spread, dy = o.y * spread, alpha = 0.3f), selectedId)
+    }
+
+    /** The corners of the canvas on one side of the line x + y = [line]. */
+    private fun halfPlane(w: Float, h: Float, line: Float, keepBelow: Boolean): List<Offset> {
+        val corners = listOf(Offset(0f, 0f), Offset(w, 0f), Offset(w, h), Offset(0f, h))
+        fun inside(p: Offset) = if (keepBelow) p.x + p.y <= line else p.x + p.y > line
+        val out = ArrayList<Offset>()
+        for (i in corners.indices) {
+            val p = corners[i]
+            val n = corners[(i + 1) % corners.size]
+            if (inside(p)) out += p
+            if (inside(p) != inside(n)) {
+                val dp = p.x + p.y - line
+                val dn = n.x + n.y - line
+                val k = dp / (dp - dn)
+                out += Offset(p.x + (n.x - p.x) * k, p.y + (n.y - p.y) * k)
+            }
+        }
+        return out
+    }
+
+    private fun List<Offset>.toPath() = Path().apply {
+        if (isEmpty()) return@apply
+        moveTo(first().x, first().y)
+        drop(1).forEach { lineTo(it.x, it.y) }
+        close()
+    }
+
     /** The area of the incoming clip that is visible at progress [e] of a shape transition. */
     private fun revealMask(type: TransitionType, e: Float, w: Float, h: Float): Path = Path().apply {
         when (type) {
             TransitionType.WipeLeft -> addRect(Rect(w * (1 - e), 0f, w, h))
+            TransitionType.IrisSquare -> {
+                val s = max(w, h) / 2f * e
+                addRect(Rect(w / 2 - s, h / 2 - s, w / 2 + s, h / 2 + s))
+            }
+            TransitionType.DoorsVertical -> {
+                val half = h / 2 * e
+                addRect(Rect(0f, h / 2 - half, w, h / 2 + half))
+            }
             TransitionType.WipeUp -> addRect(Rect(0f, h * (1 - e), w, h))
             TransitionType.WipeDown -> addRect(Rect(0f, 0f, w, h * e))
             TransitionType.Diamond -> {
@@ -324,6 +452,7 @@ class Compositor(
             dy = fx0.dy + anim.dy,
             scale = fx0.scale * anim.scale,
             reveal = anim.reveal,
+            scaleX = fx0.scaleX,
         )
         if (fx.alpha <= 0.003f) return
         val tf = c.transform
@@ -336,7 +465,7 @@ class Compositor(
             withTransform({
                 translate(center.x, center.y)
                 rotate(rotation, pivot = Offset.Zero)
-                scale(if (tf.flipH) -scale else scale, scale, pivot = Offset.Zero)
+                scale((if (tf.flipH) -scale else scale) * fx.scaleX, scale, pivot = Offset.Zero)
             }) {
                 val local = when (c.type) {
                     ClipType.Video, ClipType.Image -> drawMedia(project, c, t, main, alpha)
