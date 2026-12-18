@@ -135,9 +135,11 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
 
     fun addToMain(items: List<PickedMedia>) {
         if (items.isEmpty()) return
+        var addedIds = emptySet<Long>()
         edit { p ->
             val main = p.mainTrack ?: return@edit p
             val newClips = items.filter { it.info.kind != MediaKind.Audio }.map { mediaClip(it, overlay = false, start = 0) }
+            addedIds = newClips.map { it.id }.toSet()
             if (newClips.isEmpty()) return@edit p
             val at = main.clips.indexOfFirst { it.contains(timeMs) }.let { if (it < 0) main.clips.size else it + 1 }
             val clips = main.clips.toMutableList().apply { addAll(at, newClips) }
@@ -145,6 +147,7 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
         }
         val audio = items.filter { it.info.kind == MediaKind.Audio }
         if (audio.isNotEmpty()) addAudio(audio, record = false)
+        separateNewAudio(addedIds)
         message = t("${items.size} öğe eklendi", "${items.size} item(s) added")
     }
 
@@ -153,13 +156,16 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
         if (visual.isEmpty()) return
         checkpoint()
         var last: Clip? = null
+        val ids = mutableSetOf<Long>()
         visual.forEachIndexed { i, item ->
             val clip = mediaClip(item, overlay = true, start = timeMs).copy(
                 transform = Transform(x = 0.5f + 0.06f * i, y = 0.5f + 0.06f * i),
             )
             edit(record = false) { it.placeOverlay(clip) }
+            ids += clip.id
             last = clip
         }
+        separateNewAudio(ids)
         last?.let { select(it.id) }
     }
 
@@ -313,14 +319,32 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
         message = t("Birleştirildi", "Merged")
     }
 
+    /** Audio of [video] as its own clip on an audio track, linked so it moves with the video. */
+    private fun separatedAudio(video: Clip): Clip = video.copy(
+        id = newId(), type = ClipType.Audio, label = "♪ ${video.label}",
+        transform = Transform(), adjust = com.gursoft.vidcat.model.ColorAdjust(), chroma = com.gursoft.vidcat.model.ChromaKey(),
+        transition = Transition(), anim = com.gursoft.vidcat.model.Anim(),
+        audio = video.audio.copy(muted = false), linkedId = video.id, linkOffsetMs = 0,
+    )
+
+    /** Every imported video gets its sound on a separate audio track, so either can be cut on its own. */
+    private fun separateNewAudio(ids: Set<Long>) {
+        val videos = project.allClips().filter { it.id in ids && it.type == ClipType.Video && it.hasAudio && !it.audio.muted }.toList()
+        if (videos.isEmpty()) return
+        edit(record = false) { p ->
+            var q = p
+            for (v in videos) {
+                val placed = q.find(v.id)?.second ?: v
+                q = q.mapClip(v.id) { it.copy(audio = it.audio.copy(muted = true)) }.placeAudio(separatedAudio(placed).copy(startMs = placed.startMs))
+            }
+            q
+        }
+    }
+
     fun detachAudio() {
         val c = selected ?: return
         if (c.type != ClipType.Video || !c.hasAudio || c.audio.muted) return
-        val audio = c.copy(
-            id = newId(), type = ClipType.Audio, label = "♪ ${c.label}",
-            transform = Transform(), adjust = com.gursoft.vidcat.model.ColorAdjust(), chroma = com.gursoft.vidcat.model.ChromaKey(),
-            transition = Transition(), anim = com.gursoft.vidcat.model.Anim(),
-        )
+        val audio = separatedAudio(c)
         edit { p -> p.mapClip(c.id) { it.copy(audio = it.audio.copy(muted = true)) }.placeAudio(audio) }
         message = t("Ses ayrı bir parçaya taşındı", "Audio moved to its own track")
     }
@@ -413,7 +437,10 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
     /** Live move of a non-main clip in time. */
     fun moveLive(original: Clip, deltaMs: Long) {
         val start = (original.startMs + deltaMs).coerceAtLeast(0)
-        edit(record = false) { it.mapClip(original.id) { c -> c.copy(startMs = start) } }
+        val anchor = original.linkedId?.let { project.find(it)?.second }
+        edit(record = false) { p ->
+            p.mapClip(original.id) { c -> c.copy(startMs = start, linkOffsetMs = anchor?.let { start - it.startMs } ?: c.linkOffsetMs) }
+        }
     }
 
     /** Moves a clip to another track of the same kind; creates a new track if the target is occupied. */
@@ -535,6 +562,15 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
                     tr.copy(clips = tr.clips.map { c -> c.copy(startMs = cursor).also { cursor += c.durationMs } }
                         .mapIndexed { i, c -> if (i == tr.clips.lastIndex) c.copy(transition = Transition()) else c })
                 } else tr.copy(clips = tr.clips.sortedBy { it.startMs })
+            }
+            // Separated audio follows its video when the video moves (e.g. main-track ripple).
+            val starts = tracks.flatMap { it.clips }.associate { it.id to it.startMs }
+            tracks = tracks.map { tr ->
+                if (tr.kind != TrackKind.Audio) tr
+                else tr.copy(clips = tr.clips.map { c ->
+                    val anchor = c.linkedId?.let { starts[it] }
+                    if (anchor == null) c else c.copy(startMs = (anchor + c.linkOffsetMs).coerceAtLeast(0))
+                }.sortedBy { it.startMs })
             }
             val visual = tracks.filter { it.kind == TrackKind.Visual && !it.main }
             val main = tracks.filter { it.main }

@@ -335,7 +335,7 @@ private fun ToolArea(state: EditorState, landscape: Boolean, onPick: (AddTarget)
                     ToolButton(Icons.Rounded.MusicNote, t("Müzik", "Music"), { onPick(AddTarget.Audio) }, tint = Palette.AudioLane)
                     ToolButton(Icons.Rounded.TextFields, t("Metin", "Text"), { state.addText(); state.panel = Panel.EditText }, tint = Palette.TextLane)
                     ToolButton(Icons.Rounded.EmojiEmotions, t("Çıkartma", "Sticker"), { toggle(Panel.Stickers) }, tint = Palette.StickerLane, active = panel == Panel.Stickers)
-                    ToolButton(Icons.Rounded.Subtitles, t("Haber bandı", "News band"), { toggle(Panel.Tickers) }, tint = Palette.TickerLane, active = panel == Panel.Tickers)
+                    ToolButton(Icons.Rounded.Subtitles, t("Band", "Band"), { toggle(Panel.Tickers) }, tint = Palette.TickerLane, active = panel == Panel.Tickers)
                     ToolButton(Icons.Rounded.AspectRatio, t("Format", "Format"), { toggle(Panel.Format) }, active = panel == Panel.Format)
                 }
                 else -> ClipTools(state, clip, ::toggle)

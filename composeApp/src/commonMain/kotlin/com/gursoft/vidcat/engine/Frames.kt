@@ -44,6 +44,11 @@ class FrameProvider(private val platform: Platform, private val scope: Coroutine
     private val cache = LinkedHashMap<String, ImageBitmap>()
     private var cacheBytes = 0L
     private val lastFor = HashMap<String, ImageBitmap>()
+    /** Request order of the frame held in [lastFor]; an older decode never replaces a newer one. */
+    private val lastSeq = HashMap<String, Long>()
+    private var seqCounter = 0L
+    /** For each cached key: its stream and source time, to find the nearest cached frame on a miss. */
+    private val meta = HashMap<String, Pair<String, Long>>()
     private val pending = HashSet<String>()
     private var pendingLarge = 0
     private val decoders = Semaphore(2)
@@ -69,13 +74,15 @@ class FrameProvider(private val platform: Platform, private val scope: Coroutine
             return hit
         }
         val streamKey = "${r.path}|${r.maxSide}|${r.chroma?.takeIf { it.enabled }?.hashCode() ?: 0}"
+        val fallback = nearest(streamKey, r.frameMs) ?: lastFor[streamKey]
         val large = r.maxSide > 200
-        // While scrubbing, every position asks for a new full-size frame. Only a few large decodes
-        // may be queued at once; later requests are retried on the next redraw, so the newest
+        // While scrubbing or playing, every position asks for a new full-size frame. Only a few large
+        // decodes may be queued at once; later requests are retried on the next redraw, so the newest
         // position wins and memory stays bounded.
-        if (large && pendingLarge >= 2) return lastFor[streamKey]
+        if (large && pendingLarge >= 2) return fallback
         if (pending.add(r.key)) {
             if (large) pendingLarge++
+            val seq = ++seqCounter
             scope.launch {
                 val bmp = try {
                     decoders.withPermit { runCatching { loadFrame(platform, r) }.getOrNull() }
@@ -86,17 +93,34 @@ class FrameProvider(private val platform: Platform, private val scope: Coroutine
                 if (bmp != null) {
                     cache.remove(r.key)?.let { cacheBytes -= bytesOf(it) }
                     cache[r.key] = bmp
+                    meta[r.key] = streamKey to r.frameMs
                     cacheBytes += bytesOf(bmp)
                     while (cache.size > 1 && (cacheBytes > MAX_CACHE_BYTES || cache.size > 240)) {
                         val oldest = cache.keys.first()
                         cache.remove(oldest)?.let { cacheBytes -= bytesOf(it) }
+                        meta.remove(oldest)
                     }
-                    lastFor[streamKey] = bmp
+                    if (seq > (lastSeq[streamKey] ?: -1L)) {
+                        lastFor[streamKey] = bmp
+                        lastSeq[streamKey] = seq
+                    }
                     version++
                 }
             }
         }
-        return lastFor[streamKey]
+        return fallback
+    }
+
+    /** The cached frame of [stream] closest in time to [frameMs], within two seconds. */
+    private fun nearest(stream: String, frameMs: Long): ImageBitmap? {
+        var bestKey: String? = null
+        var bestDist = 2001L
+        for ((key, m) in meta) {
+            if (m.first != stream) continue
+            val d = kotlin.math.abs(m.second - frameMs)
+            if (d < bestDist) { bestDist = d; bestKey = key }
+        }
+        return bestKey?.let { cache[it] }
     }
 
     private companion object {
@@ -105,6 +129,8 @@ class FrameProvider(private val platform: Platform, private val scope: Coroutine
 
     fun clear() {
         cache.clear()
+        meta.clear()
+        lastSeq.clear()
         cacheBytes = 0
         lastFor.clear()
     }

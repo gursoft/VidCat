@@ -220,8 +220,13 @@ final class PlatformBridge: NSObject, IosBridge, PHPickerViewControllerDelegate,
     }
 
     // MARK: - Writer
+    //
+    // Video and audio are written to two separate files, then combined without re-encoding.
+    // A single AVAssetWriter with both inputs needs the two streams interleaved closely and can
+    // stall when one runs ahead; separate writers never wait on each other.
 
-    private var writer: AVAssetWriter?
+    private var videoWriter: AVAssetWriter?
+    private var audioWriter: AVAssetWriter?
     private var videoInput: AVAssetWriterInput?
     private var audioInput: AVAssetWriterInput?
     private var adaptor: AVAssetWriterInputPixelBufferAdaptor?
@@ -229,104 +234,128 @@ final class PlatformBridge: NSObject, IosBridge, PHPickerViewControllerDelegate,
     private var writerWidth = 0
     private var writerHeight = 0
     private var videoFinished = false
+    private var finalPath = ""
+    private var lastError: String?
+
+    func lastWriterError() -> String? { lastError }
+
+    private func tempURL(_ suffix: String) -> URL {
+        URL(fileURLWithPath: finalPath + suffix)
+    }
 
     func startWriter(path: String, width: Int32, height: Int32, fps: Int32, bitrate: Int32, withAudio: Bool) -> Bool {
-        let url = URL(fileURLWithPath: path)
-        try? FileManager.default.removeItem(at: url)
-        guard let w = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return false }
-        let videoSettings: [String: Any] = [
-            AVVideoCodecKey: AVVideoCodecType.h264,
-            AVVideoWidthKey: Int(width),
-            AVVideoHeightKey: Int(height),
-            AVVideoCompressionPropertiesKey: [
-                AVVideoAverageBitRateKey: Int(bitrate),
-                AVVideoExpectedSourceFrameRateKey: Int(fps),
-                AVVideoMaxKeyFrameIntervalKey: Int(fps),
-                AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
-            ] as [String: Any],
-        ]
-        let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
-        vIn.expectsMediaDataInRealTime = false
-        let attributes: [String: Any] = [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
-            kCVPixelBufferWidthKey as String: Int(width),
-            kCVPixelBufferHeightKey as String: Int(height),
-        ]
-        let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: vIn, sourcePixelBufferAttributes: attributes)
-        guard w.canAdd(vIn) else { return false }
-        w.add(vIn)
-
-        var aIn: AVAssetWriterInput?
-        if withAudio {
-            let audioSettings: [String: Any] = [
-                AVFormatIDKey: kAudioFormatMPEG4AAC,
-                AVSampleRateKey: 44100,
-                AVNumberOfChannelsKey: 2,
-                AVEncoderBitRateKey: 192_000,
+        lastError = nil
+        finalPath = path
+        for u in [URL(fileURLWithPath: path), tempURL(".video.mp4"), tempURL(".audio.m4a")] { try? FileManager.default.removeItem(at: u) }
+        do {
+            let vw = try AVAssetWriter(outputURL: tempURL(".video.mp4"), fileType: .mp4)
+            let videoSettings: [String: Any] = [
+                AVVideoCodecKey: AVVideoCodecType.h264,
+                AVVideoWidthKey: Int(width),
+                AVVideoHeightKey: Int(height),
+                AVVideoCompressionPropertiesKey: [
+                    AVVideoAverageBitRateKey: Int(bitrate),
+                    AVVideoExpectedSourceFrameRateKey: Int(fps),
+                    AVVideoMaxKeyFrameIntervalKey: Int(fps),
+                    AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+                ] as [String: Any],
             ]
-            let a = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
-            a.expectsMediaDataInRealTime = false
-            if w.canAdd(a) { w.add(a); aIn = a }
-            var asbd = AudioStreamBasicDescription(
-                mSampleRate: 44100, mFormatID: kAudioFormatLinearPCM,
-                mFormatFlags: kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
-                mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4,
-                mChannelsPerFrame: 2, mBitsPerChannel: 16, mReserved: 0)
-            var format: CMAudioFormatDescription?
-            CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &asbd, layoutSize: 0, layout: nil,
-                                           magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &format)
-            audioFormat = format
+            let vIn = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
+            vIn.expectsMediaDataInRealTime = false
+            let attributes: [String: Any] = [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+                kCVPixelBufferWidthKey as String: Int(width),
+                kCVPixelBufferHeightKey as String: Int(height),
+            ]
+            let ad = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: vIn, sourcePixelBufferAttributes: attributes)
+            guard vw.canAdd(vIn) else { lastError = "video input rejected"; return false }
+            vw.add(vIn)
+            guard vw.startWriting() else { lastError = vw.error?.localizedDescription ?? "video writer"; return false }
+            vw.startSession(atSourceTime: .zero)
+            videoWriter = vw; videoInput = vIn; adaptor = ad
+
+            if withAudio {
+                let aw = try AVAssetWriter(outputURL: tempURL(".audio.m4a"), fileType: .m4a)
+                let audioSettings: [String: Any] = [
+                    AVFormatIDKey: kAudioFormatMPEG4AAC,
+                    AVSampleRateKey: 44100,
+                    AVNumberOfChannelsKey: 2,
+                    AVEncoderBitRateKey: 192_000,
+                ]
+                let aIn = AVAssetWriterInput(mediaType: .audio, outputSettings: audioSettings)
+                aIn.expectsMediaDataInRealTime = false
+                if aw.canAdd(aIn) {
+                    aw.add(aIn)
+                    var asbd = AudioStreamBasicDescription(
+                        mSampleRate: 44100, mFormatID: kAudioFormatLinearPCM,
+                        mFormatFlags: kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
+                        mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4,
+                        mChannelsPerFrame: 2, mBitsPerChannel: 16, mReserved: 0)
+                    var format: CMAudioFormatDescription?
+                    CMAudioFormatDescriptionCreate(allocator: kCFAllocatorDefault, asbd: &asbd, layoutSize: 0, layout: nil,
+                                                   magicCookieSize: 0, magicCookie: nil, extensions: nil, formatDescriptionOut: &format)
+                    if aw.startWriting() {
+                        aw.startSession(atSourceTime: .zero)
+                        audioWriter = aw; audioInput = aIn; audioFormat = format
+                    }
+                }
+            }
+        } catch {
+            lastError = error.localizedDescription
+            return false
         }
-        guard w.startWriting() else { return false }
-        w.startSession(atSourceTime: .zero)
-        writer = w
-        videoInput = vIn
-        audioInput = aIn
-        adaptor = ad
         writerWidth = Int(width)
         writerHeight = Int(height)
         videoFinished = false
         return true
     }
 
-    private func waitUntilReady(_ input: AVAssetWriterInput, timeout: TimeInterval) -> Bool {
+    private func waitUntilReady(_ input: AVAssetWriterInput, writer: AVAssetWriter, timeout: TimeInterval) -> Bool {
         let deadline = Date().addingTimeInterval(timeout)
         while !input.isReadyForMoreMediaData {
-            if writer?.status == .failed || Date() > deadline { return false }
+            if writer.status == .failed || Date() > deadline { return false }
             usleep(2000)
         }
         return true
     }
 
     func appendVideoFrame(bgra: Data, ptsUs: Int64) -> Bool {
-        guard let w = writer, let input = videoInput, let ad = adaptor else { return false }
-        guard waitUntilReady(input, timeout: 15) else { return false }
+        guard let w = videoWriter, let input = videoInput, let ad = adaptor else { lastError = "writer not started"; return false }
+        guard waitUntilReady(input, writer: w, timeout: 15) else {
+            lastError = w.error?.localizedDescription ?? "video input not ready"
+            return false
+        }
         var out: CVPixelBuffer?
         if let pool = ad.pixelBufferPool {
             CVPixelBufferPoolCreatePixelBuffer(nil, pool, &out)
         } else {
             CVPixelBufferCreate(nil, writerWidth, writerHeight, kCVPixelFormatType_32BGRA, nil, &out)
         }
-        guard let pb = out else { return false }
+        guard let pb = out else { lastError = "pixel buffer"; return false }
         CVPixelBufferLockBaseAddress(pb, [])
         if let dst = CVPixelBufferGetBaseAddress(pb) {
             let dstRow = CVPixelBufferGetBytesPerRow(pb)
             let srcRow = writerWidth * 4
+            let rows = min(writerHeight, bgra.count / max(1, srcRow))
             bgra.withUnsafeBytes { (src: UnsafeRawBufferPointer) in
                 guard let base = src.baseAddress else { return }
-                for y in 0..<writerHeight {
-                    memcpy(dst + y * dstRow, base + y * srcRow, srcRow)
+                for y in 0..<rows {
+                    memcpy(dst + y * dstRow, base + y * srcRow, min(srcRow, dstRow))
                 }
             }
         }
         CVPixelBufferUnlockBaseAddress(pb, [])
         let ok = ad.append(pb, withPresentationTime: CMTime(value: ptsUs, timescale: 1_000_000))
-        return ok && w.status != .failed
+        if !ok || w.status == .failed {
+            lastError = w.error?.localizedDescription ?? "append failed"
+            return false
+        }
+        return true
     }
 
     func appendAudio(pcm: Data, startFrame: Int64) -> Bool {
-        guard let input = audioInput, let format = audioFormat, !pcm.isEmpty else { return true }
-        guard waitUntilReady(input, timeout: 0.05) else { return false }
+        guard let aw = audioWriter, let input = audioInput, let format = audioFormat, !pcm.isEmpty else { return true }
+        guard waitUntilReady(input, writer: aw, timeout: 5) else { return aw.status == .failed }
         var block: CMBlockBuffer?
         guard CMBlockBufferCreateWithMemoryBlock(allocator: kCFAllocatorDefault, memoryBlock: nil, blockLength: pcm.count,
                                                  blockAllocator: kCFAllocatorDefault, customBlockSource: nil, offsetToData: 0,
@@ -347,32 +376,85 @@ final class PlatformBridge: NSObject, IosBridge, PHPickerViewControllerDelegate,
     }
 
     func markVideoFinished() {
-        guard !videoFinished, writer?.status == .writing else { return }
+        guard !videoFinished, videoWriter?.status == .writing else { return }
         videoInput?.markAsFinished()
         videoFinished = true
     }
 
+    private func finish(_ writer: AVAssetWriter?) {
+        guard let w = writer, w.status == .writing else { return }
+        let done = DispatchSemaphore(value: 0)
+        w.finishWriting { done.signal() }
+        done.wait()
+    }
+
     func finishWriter() -> Bool {
-        guard let w = writer else { return false }
-        if w.status == .writing {
-            markVideoFinished()
-            audioInput?.markAsFinished()
-            let done = DispatchSemaphore(value: 0)
-            w.finishWriting { done.signal() }
-            done.wait()
+        guard let vw = videoWriter else { lastError = "writer not started"; return false }
+        markVideoFinished()
+        finish(vw)
+        audioInput?.markAsFinished()
+        finish(audioWriter)
+        defer { resetWriter() }
+        guard vw.status == .completed else {
+            lastError = vw.error?.localizedDescription ?? "video writer did not complete"
+            return false
         }
-        let ok = w.status == .completed
-        resetWriter()
-        return ok
+        let videoURL = tempURL(".video.mp4")
+        let output = URL(fileURLWithPath: finalPath)
+        guard let aw = audioWriter, aw.status == .completed else {
+            do { try FileManager.default.moveItem(at: videoURL, to: output); return true }
+            catch { lastError = error.localizedDescription; return false }
+        }
+        // Combine the H.264 video and AAC audio without re-encoding.
+        let videoAsset = AVURLAsset(url: videoURL)
+        let audioAsset = AVURLAsset(url: tempURL(".audio.m4a"))
+        let composition = AVMutableComposition()
+        let duration = videoAsset.duration
+        do {
+            if let vt = videoAsset.tracks(withMediaType: .video).first,
+               let ct = composition.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                try ct.insertTimeRange(CMTimeRange(start: .zero, duration: duration), of: vt, at: .zero)
+            }
+            if let at = audioAsset.tracks(withMediaType: .audio).first,
+               let ct = composition.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid) {
+                let audioDuration = CMTimeMinimum(duration, audioAsset.duration)
+                try ct.insertTimeRange(CMTimeRange(start: .zero, duration: audioDuration), of: at, at: .zero)
+            }
+        } catch {
+            lastError = error.localizedDescription
+            try? FileManager.default.moveItem(at: videoURL, to: output)
+            return true
+        }
+        guard let export = AVAssetExportSession(asset: composition, presetName: AVAssetExportPresetPassthrough) else {
+            try? FileManager.default.moveItem(at: videoURL, to: output)
+            return true
+        }
+        export.outputURL = output
+        export.outputFileType = .mp4
+        let done = DispatchSemaphore(value: 0)
+        export.exportAsynchronously { done.signal() }
+        done.wait()
+        if export.status == .completed {
+            try? FileManager.default.removeItem(at: videoURL)
+            try? FileManager.default.removeItem(at: tempURL(".audio.m4a"))
+            return true
+        }
+        lastError = export.error?.localizedDescription ?? "combine failed"
+        // Fall back to the silent video rather than losing the export.
+        try? FileManager.default.removeItem(at: output)
+        try? FileManager.default.moveItem(at: videoURL, to: output)
+        return true
     }
 
     func cancelWriter() {
-        if writer?.status == .writing { writer?.cancelWriting() }
+        if videoWriter?.status == .writing { videoWriter?.cancelWriting() }
+        if audioWriter?.status == .writing { audioWriter?.cancelWriting() }
         resetWriter()
     }
 
     private func resetWriter() {
-        writer = nil
+        videoWriter = nil
+        audioWriter = nil
         videoInput = nil
         audioInput = nil
         adaptor = nil

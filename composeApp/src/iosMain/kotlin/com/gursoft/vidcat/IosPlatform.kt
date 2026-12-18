@@ -98,7 +98,7 @@ class IosPlatform(private val bridge: IosBridge) : Platform {
     }
 
     override fun createEncoder(path: String, width: Int, height: Int, fps: Int, bitrate: Int, audio: AudioSource?): VideoEncoder {
-        check(bridge.startWriter(path, width, height, fps, bitrate, audio != null)) { "AVAssetWriter ${width}x$height" }
+        check(bridge.startWriter(path, width, height, fps, bitrate, audio != null)) { "AVAssetWriter ${width}x$height: ${bridge.lastWriterError()}" }
         return IosEncoder(bridge, audio)
     }
 
@@ -125,7 +125,7 @@ private class IosEncoder(private val bridge: IosBridge, private val audio: Audio
 
     override suspend fun writeFrame(argb: IntArray, ptsUs: Long) {
         withContext(Dispatchers.Default) {
-            if (!bridge.appendVideoFrame(argb.toBgraNSData(), ptsUs)) error("video frame")
+            if (!bridge.appendVideoFrame(argb.toBgraNSData(), ptsUs)) error("video frame: ${bridge.lastWriterError() ?: "unknown"}")
             feedAudio(until = (ptsUs + 300_000) * SAMPLE_RATE / 1_000_000)
         }
     }
@@ -153,7 +153,8 @@ private class IosEncoder(private val bridge: IosBridge, private val audio: Audio
             kotlinx.coroutines.delay(10)
             attempts++
         }
-        bridge.finishWriter()
+        if (!bridge.finishWriter()) error("finish: ${bridge.lastWriterError() ?: "unknown"}")
+        true
     }
 
     override fun cancel() = bridge.cancelWriter()

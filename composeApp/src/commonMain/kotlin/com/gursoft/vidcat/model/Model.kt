@@ -111,6 +111,9 @@ data class Clip(
     val transition: Transition = Transition(),
     val anim: Anim = Anim(),
     val look: TextLook = TextLook(),
+    /** Audio separated from a video: follows that clip when it moves, keeping this offset. */
+    val linkedId: Long? = null,
+    val linkOffsetMs: Long = 0,
 ) {
     val endMs: Long get() = startMs + durationMs
     val isMedia: Boolean get() = type == ClipType.Video || type == ClipType.Image || type == ClipType.Audio

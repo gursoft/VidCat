@@ -30,6 +30,8 @@ interface IosBridge {
     fun markVideoFinished()
     fun finishWriter(): Boolean
     fun cancelWriter()
+    /** Why the last writer call failed, for the export error message. */
+    fun lastWriterError(): String?
     fun saveToPhotos(path: String): Boolean
 
     fun readText(path: String): String?
