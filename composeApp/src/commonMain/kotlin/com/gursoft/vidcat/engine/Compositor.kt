@@ -59,6 +59,8 @@ private data class Fx(
     val circle: Float = Float.NaN,
     /** Wipe: visible fraction from the left; NaN when unused. */
     val wipe: Float = Float.NaN,
+    /** Any other shape the element is visible through, in canvas coordinates. */
+    val mask: Path? = null,
 )
 
 /**
@@ -182,6 +184,131 @@ class Compositor(
                 drawElement(project, a, ta, true, Fx(), selectedId)
                 drawElement(project, b, tb, true, Fx(circle = e), selectedId)
             }
+            TransitionType.SlideDown -> {
+                drawElement(project, a, ta, true, Fx(dy = e * h), selectedId)
+                drawElement(project, b, tb, true, Fx(dy = -(1 - e) * h), selectedId)
+            }
+            TransitionType.Pull -> {
+                // The new clip slides in over the old one, which stays put and darkens.
+                drawElement(project, a, ta, true, Fx(scale = 1f - 0.08f * e), selectedId)
+                drawRect(Color.Black.copy(alpha = 0.45f * e))
+                drawElement(project, b, tb, true, Fx(dx = (1 - e) * w), selectedId)
+            }
+            TransitionType.Bounce -> {
+                // Slides in from the right and overshoots a little before settling.
+                val s = 1.70158f * 1.2f
+                val p1 = e - 1f
+                val back = 1f + (s + 1f) * p1 * p1 * p1 + s * p1 * p1
+                drawElement(project, a, ta, true, Fx(dx = -back * w * 0.35f, alpha = 1f - e), selectedId)
+                drawElement(project, b, tb, true, Fx(dx = (1f - back) * w), selectedId)
+            }
+            TransitionType.ZoomSpin -> {
+                drawElement(project, a, ta, true, Fx(rotation = e * 180f, scale = 1f + e * 1.2f, alpha = 1f - e), selectedId)
+                drawElement(project, b, tb, true, Fx(rotation = -(1 - e) * 180f, scale = 0.2f + 0.8f * e, alpha = e), selectedId)
+            }
+            TransitionType.Swirl -> {
+                drawElement(project, a, ta, true, Fx(rotation = e * 360f, scale = 1f - e * 0.9f), selectedId)
+                drawElement(project, b, tb, true, Fx(rotation = -(1 - e) * 360f, scale = 0.1f + 0.9f * e, alpha = e), selectedId)
+            }
+            TransitionType.Shake -> {
+                val amp = (1f - abs(q - 0.5f) * 2f) * w * 0.06f
+                val jx = sin(q * 70f) * amp
+                val jy = cos(q * 53f) * amp * 0.6f
+                if (q < 0.5f) drawElement(project, a, ta, true, Fx(dx = jx, dy = jy, scale = 1.08f), selectedId)
+                else drawElement(project, b, tb, true, Fx(dx = jx, dy = jy, scale = 1.08f), selectedId)
+            }
+            TransitionType.Glitch -> {
+                // Flickers between the two clips with sideways jumps and colored bands.
+                val step = (q * 14f).toInt()
+                val showB = q > 0.5f == (step % 3 != 0)
+                val k = 1f - abs(q - 0.5f) * 2f
+                val jump = (if (step % 2 == 0) 1f else -1f) * w * 0.05f * k
+                if (showB) drawElement(project, b, tb, true, Fx(dx = jump), selectedId) else drawElement(project, a, ta, true, Fx(dx = jump), selectedId)
+                for (n in 0 until 4) {
+                    val y = ((step * 37 + n * 53) % 100) / 100f * h
+                    val bandColor = if (n % 2 == 0) Color(0xFFFF2D55) else Color(0xFF00E5FF)
+                    drawRect(bandColor.copy(alpha = 0.35f * k), Offset(0f, y), Size(w, h * 0.025f * (1 + n % 3)))
+                }
+            }
+            TransitionType.Burn -> {
+                // Old clip burns out to a hot orange, the new one fades up from it.
+                drawElement(project, a, ta, true, Fx(), selectedId)
+                drawElement(project, b, tb, true, Fx(alpha = e), selectedId)
+                val heat = 1f - abs(q - 0.5f) * 2f
+                drawRect(Brush.radialGradient(listOf(Color(0xFFFFE082), Color(0xFFFF6D00), Color(0x00FF3D00)), center = Offset(w / 2, h / 2), radius = hypot(w, h) / 2), alpha = heat * 0.85f)
+            }
+            else -> {
+                // Shape reveals: the new clip shows through a growing shape over the old one.
+                drawElement(project, a, ta, true, Fx(), selectedId)
+                drawElement(project, b, tb, true, Fx(mask = revealMask(type, e, w, h)), selectedId)
+            }
+        }
+    }
+
+    /** The area of the incoming clip that is visible at progress [e] of a shape transition. */
+    private fun revealMask(type: TransitionType, e: Float, w: Float, h: Float): Path = Path().apply {
+        when (type) {
+            TransitionType.WipeLeft -> addRect(Rect(w * (1 - e), 0f, w, h))
+            TransitionType.WipeUp -> addRect(Rect(0f, h * (1 - e), w, h))
+            TransitionType.WipeDown -> addRect(Rect(0f, 0f, w, h * e))
+            TransitionType.Diamond -> {
+                val r = (w + h) / 2f * e
+                moveTo(w / 2, h / 2 - r); lineTo(w / 2 + r, h / 2); lineTo(w / 2, h / 2 + r); lineTo(w / 2 - r, h / 2); close()
+            }
+            TransitionType.Clock -> {
+                // A hand sweeps clockwise from 12 o'clock.
+                val r = hypot(w, h)
+                if (e >= 0.999f) addRect(Rect(0f, 0f, w, h))
+                else arcTo(Rect(Offset(w / 2, h / 2), r), -90f, 360f * e, forceMoveTo = true).also { lineTo(w / 2, h / 2); close() }
+            }
+            TransitionType.Blinds -> {
+                val n = 8
+                val band = h / n
+                for (i in 0 until n) addRect(Rect(0f, i * band, w, i * band + band * e))
+            }
+            TransitionType.Bars -> {
+                val n = 10
+                val band = w / n
+                for (i in 0 until n) {
+                    // Stripes arrive one after another from the left.
+                    val local = ((e * 1.6f) - i * 0.06f).coerceIn(0f, 1f)
+                    addRect(Rect(i * band, 0f, i * band + band, h * local))
+                }
+            }
+            TransitionType.DoorOpen -> {
+                val half = w / 2 * e
+                addRect(Rect(w / 2 - half, 0f, w / 2 + half, h))
+            }
+            TransitionType.DoorClose -> {
+                val half = w / 2 * e
+                addRect(Rect(0f, 0f, half, h)); addRect(Rect(w - half, 0f, w, h))
+            }
+            TransitionType.Squares -> {
+                val cols = 8
+                val cell = w / cols
+                val rows = (h / cell).toInt() + 1
+                for (r in 0 until rows) for (c in 0 until cols) {
+                    // Each square grows in at its own moment, in a fixed scattered order.
+                    val start = ((r * 7 + c * 13) % 17) / 17f * 0.6f
+                    val k = ((e - start) / 0.4f).coerceIn(0f, 1f)
+                    if (k > 0f) {
+                        val cx = c * cell + cell / 2
+                        val cy = r * cell + cell / 2
+                        val s = cell / 2 * k + 0.5f
+                        addRect(Rect(cx - s, cy - s, cx + s, cy + s))
+                    }
+                }
+            }
+            TransitionType.Heart -> {
+                val s = hypot(w, h) * 1.3f * e
+                val cx = w / 2
+                val cy = h / 2 - s * 0.1f
+                moveTo(cx, cy + s * 0.45f)
+                cubicTo(cx - s * 0.9f, cy - s * 0.05f, cx - s * 0.45f, cy - s * 0.6f, cx, cy - s * 0.2f)
+                cubicTo(cx + s * 0.45f, cy - s * 0.6f, cx + s * 0.9f, cy - s * 0.05f, cx, cy + s * 0.45f)
+                close()
+            }
+            else -> addRect(Rect(0f, 0f, w * e, h))
         }
     }
 
@@ -236,6 +363,7 @@ class Compositor(
         }
 
         when {
+            fx.mask != null -> clipPath(fx.mask) { draw() }
             !fx.wipe.isNaN() -> clipRect(right = size.width * fx.wipe) { draw() }
             !fx.circle.isNaN() -> {
                 val r = fx.circle * hypot(size.width, size.height) / 2f

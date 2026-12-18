@@ -103,9 +103,30 @@ enum class TransitionType(private val tr: String, private val en: String) {
     ZoomOut("Uzaklaş", "Zoom out"),
     Spin("Döndür", "Spin"),
     Circle("Daire", "Circle"),
-    Flash("Flaş", "Flash");
+    Flash("Flaş", "Flash"),
+    SlideDown("Kaydır aşağı", "Slide down"),
+    WipeLeft("Silme sola", "Wipe left"),
+    WipeUp("Silme yukarı", "Wipe up"),
+    WipeDown("Silme aşağı", "Wipe down"),
+    Diamond("Elmas", "Diamond"),
+    Clock("Saat", "Clock"),
+    Blinds("Jaluzi", "Blinds"),
+    DoorOpen("Kapı aç", "Doors open"),
+    DoorClose("Kapı kapa", "Doors close"),
+    Bars("Şeritler", "Stripes"),
+    Squares("Kareler", "Squares"),
+    Heart("Kalp", "Heart"),
+    Swirl("Girdap", "Swirl"),
+    Bounce("Zıpla", "Bounce"),
+    Glitch("Bozulma", "Glitch"),
+    Shake("Sallan", "Shake"),
+    ZoomSpin("Dönen zoom", "Zoom spin"),
+    Pull("Çek", "Pull"),
+    Burn("Yanık", "Burn");
 
     val label get() = t(tr, en)
+    /** The first five are free; the rest need Pro. */
+    val isPro get() = ordinal > SlideRight.ordinal
 }
 
 @Serializable

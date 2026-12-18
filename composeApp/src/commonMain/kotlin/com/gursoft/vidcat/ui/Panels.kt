@@ -266,7 +266,7 @@ private fun TransitionPanel(state: EditorState) {
     val tr = clip.transition
     var dur by remember(id) { mutableStateOf(tr.durationMs / 1000f) }
     SectionLabel(t("Geçiş efekti", "Transition"))
-    ChoiceRow(TransitionType.entries, tr.type, { it.label }, { type -> state.setTransition(id, type, (dur * 1000).toLong()) })
+    ChoiceRow(TransitionType.entries, tr.type, { it.label }, { type -> state.setTransition(id, type, (dur * 1000).toLong()) }, pro = { it.isPro })
     LabeledSlider(t("Süre", "Length"), dur, 0.2f..2f, ::secs, onStart = {}, onChange = { dur = it })
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
         SmallAction(Icons.Rounded.Add, t("Süreyi uygula", "Apply length"), { state.setTransition(id, tr.type, (dur * 1000).toLong()) })

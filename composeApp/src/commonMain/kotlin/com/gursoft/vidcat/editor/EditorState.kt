@@ -276,34 +276,25 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
             second.copy(audio = second.audio.copy(fadeInMs = 0))
     }
 
+    /**
+     * Cuts only the selected clip: a video's picture and its separated sound are cut on their own,
+     * so a piece of either can be deleted without touching the other. Cutting separates the pieces
+     * from each other, so they no longer move or change together.
+     */
     fun split() {
         val c = selected ?: return
         if (!canSplit) return
         val at = timeMs
         val (first, second) = cutClip(c, at, newId())
-        // A video's separated sound is cut at the same place, and the part after the cut follows the second piece.
-        val linked = if (c.type == ClipType.Video) project.allClips().filter { it.linkedId == c.id }.toList() else emptyList()
         edit { p ->
-            var q = p.copy(tracks = p.tracks.map { tr ->
+            p.copy(tracks = p.tracks.map { tr ->
                 val i = tr.clips.indexOfFirst { it.id == c.id }
-                if (i < 0) tr else tr.copy(clips = tr.clips.toMutableList().apply { set(i, first); add(i + 1, second) })
+                if (i < 0) tr.copy(clips = tr.clips.map { if (it.linkedId == c.id) it.copy(linkedId = null) else it })
+                else tr.copy(clips = tr.clips.toMutableList().apply {
+                    set(i, first.copy(linkedId = null))
+                    add(i + 1, second.copy(linkedId = null))
+                })
             })
-            for (a in linked) {
-                when {
-                    a.endMs <= at + 40 -> Unit
-                    a.startMs >= at - 40 -> q = q.mapClip(a.id) { it.copy(linkedId = second.id, linkOffsetMs = it.startMs - at) }
-                    else -> {
-                        val (a1, a2) = cutClip(a, at, newId())
-                        q = q.copy(tracks = q.tracks.map { tr ->
-                            val i = tr.clips.indexOfFirst { it.id == a.id }
-                            if (i < 0) tr else tr.copy(clips = tr.clips.toMutableList().apply {
-                                set(i, a1); add(i + 1, a2.copy(linkedId = second.id, linkOffsetMs = 0))
-                            })
-                        })
-                    }
-                }
-            }
-            q
         }
         selectedId = second.id
     }
@@ -375,8 +366,12 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
 
     fun delete() {
         val c = selected ?: return
-        // Deleting a video also removes the sound that was separated from it.
-        edit { p -> p.copy(tracks = p.tracks.map { tr -> tr.copy(clips = tr.clips.filter { it.id != c.id && it.linkedId != c.id }) }) }
+        // Only the selected clip goes; a video's separated sound stays where it is, now on its own.
+        edit { p ->
+            p.copy(tracks = p.tracks.map { tr ->
+                tr.copy(clips = tr.clips.filter { it.id != c.id }.map { if (it.linkedId == c.id) it.copy(linkedId = null) else it })
+            })
+        }
         select(null)
     }
 
@@ -420,6 +415,11 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
         var q = this
         for (a in base.allClips().filter { it.linkedId == before.id }) {
             if (q.find(a.id) == null) continue
+            // Only sound that still covers exactly the video's part follows it. Once either was cut
+            // on its own, each is edited separately.
+            val together = abs(a.sourceInMs - before.sourceInMs) < 50 && abs(a.sourceSpanMs - before.sourceSpanMs) < 50 &&
+                a.reversed == before.reversed
+            if (!together) continue
             val synced = if (a.reversed || before.reversed || after.reversed) {
                 a.copy(
                     speed = after.speed, reversed = after.reversed,
