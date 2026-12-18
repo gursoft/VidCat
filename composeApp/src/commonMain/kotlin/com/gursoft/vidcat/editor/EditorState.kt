@@ -253,33 +253,57 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
             return timeMs > c.startMs + 40 && timeMs < c.endMs - 40
         }
 
-    fun split() {
-        val c = selected ?: return
-        if (!canSplit) return
-        val cut = timeMs - c.startMs
+    /** Cuts [c] at timeline time [at] into two pieces; the second gets [secondId]. */
+    private fun cutClip(c: Clip, at: Long, secondId: Long): Pair<Clip, Clip> {
+        val cut = at - c.startMs
         val span1 = (cut * c.speed).toLong()
         val first: Clip
         val second: Clip
         if (c.isMedia && c.type != ClipType.Image) {
             if (!c.reversed) {
                 first = c.copy(durationMs = cut)
-                second = c.copy(id = newId(), startMs = timeMs, durationMs = c.durationMs - cut, sourceInMs = c.sourceInMs + span1)
+                second = c.copy(id = secondId, startMs = at, durationMs = c.durationMs - cut, sourceInMs = c.sourceInMs + span1)
             } else {
                 val span2 = c.sourceSpanMs - span1
                 first = c.copy(durationMs = cut, sourceInMs = c.sourceInMs + span2)
-                second = c.copy(id = newId(), startMs = timeMs, durationMs = c.durationMs - cut, sourceInMs = c.sourceInMs)
+                second = c.copy(id = secondId, startMs = at, durationMs = c.durationMs - cut, sourceInMs = c.sourceInMs)
             }
         } else {
             first = c.copy(durationMs = cut)
-            second = c.copy(id = newId(), startMs = timeMs, durationMs = c.durationMs - cut)
+            second = c.copy(id = secondId, startMs = at, durationMs = c.durationMs - cut)
         }
-        val audioFirst = first.copy(audio = first.audio.copy(fadeOutMs = 0), transition = Transition())
-        val audioSecond = second.copy(audio = second.audio.copy(fadeInMs = 0))
+        return first.copy(audio = first.audio.copy(fadeOutMs = 0), transition = Transition()) to
+            second.copy(audio = second.audio.copy(fadeInMs = 0))
+    }
+
+    fun split() {
+        val c = selected ?: return
+        if (!canSplit) return
+        val at = timeMs
+        val (first, second) = cutClip(c, at, newId())
+        // A video's separated sound is cut at the same place, and the part after the cut follows the second piece.
+        val linked = if (c.type == ClipType.Video) project.allClips().filter { it.linkedId == c.id }.toList() else emptyList()
         edit { p ->
-            p.copy(tracks = p.tracks.map { tr ->
+            var q = p.copy(tracks = p.tracks.map { tr ->
                 val i = tr.clips.indexOfFirst { it.id == c.id }
-                if (i < 0) tr else tr.copy(clips = tr.clips.toMutableList().apply { set(i, audioFirst); add(i + 1, audioSecond) })
+                if (i < 0) tr else tr.copy(clips = tr.clips.toMutableList().apply { set(i, first); add(i + 1, second) })
             })
+            for (a in linked) {
+                when {
+                    a.endMs <= at + 40 -> Unit
+                    a.startMs >= at - 40 -> q = q.mapClip(a.id) { it.copy(linkedId = second.id, linkOffsetMs = it.startMs - at) }
+                    else -> {
+                        val (a1, a2) = cutClip(a, at, newId())
+                        q = q.copy(tracks = q.tracks.map { tr ->
+                            val i = tr.clips.indexOfFirst { it.id == a.id }
+                            if (i < 0) tr else tr.copy(clips = tr.clips.toMutableList().apply {
+                                set(i, a1); add(i + 1, a2.copy(linkedId = second.id, linkOffsetMs = 0))
+                            })
+                        })
+                    }
+                }
+            }
+            q
         }
         selectedId = second.id
     }
@@ -351,7 +375,8 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
 
     fun delete() {
         val c = selected ?: return
-        edit { p -> p.copy(tracks = p.tracks.map { tr -> tr.copy(clips = tr.clips.filter { it.id != c.id }) }) }
+        // Deleting a video also removes the sound that was separated from it.
+        edit { p -> p.copy(tracks = p.tracks.map { tr -> tr.copy(clips = tr.clips.filter { it.id != c.id && it.linkedId != c.id }) }) }
         select(null)
     }
 
@@ -372,13 +397,58 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
     fun setSpeed(speed: Float) {
         val c = selected ?: return
         if (c.type == ClipType.Image || c.speed == speed) return
-        updateClip(c.id) { it.copy(speed = speed, durationMs = (it.sourceSpanMs / speed).toLong().coerceAtLeast(100)) }
+        val after = c.copy(speed = speed, durationMs = (c.sourceSpanMs / speed).toLong().coerceAtLeast(100))
+        edit { p -> p.mapClip(c.id) { after }.syncLinked(c, after) }
     }
 
     fun toggleReverse() {
         val c = selected ?: return
         if (c.type != ClipType.Video && c.type != ClipType.Audio) return
-        updateClip(c.id) { it.copy(reversed = !it.reversed) }
+        val after = c.copy(reversed = !c.reversed)
+        edit { p -> p.mapClip(c.id) { after }.syncLinked(c, after) }
+    }
+
+    /**
+     * Keeps the sound separated from a video in step after the video changed from [before] to [after].
+     * The sound follows the video's speed and direction, and an end of the sound that touched the
+     * video's cut moves with that cut. A part of the sound the user cut on its own keeps its cut and its
+     * extra shift. [base] is the project the sound is read from: the one before a drag started, so
+     * dragging a trim back restores the sound.
+     */
+    private fun Project.syncLinked(before: Clip, after: Clip, base: Project = this): Project {
+        if (before.type != ClipType.Video) return this
+        var q = this
+        for (a in base.allClips().filter { it.linkedId == before.id }) {
+            if (q.find(a.id) == null) continue
+            val synced = if (a.reversed || before.reversed || after.reversed) {
+                a.copy(
+                    speed = after.speed, reversed = after.reversed,
+                    durationMs = (a.sourceSpanMs / after.speed).toLong().coerceAtLeast(100),
+                    linkOffsetMs = (a.linkOffsetMs * before.speed / after.speed).toLong(),
+                )
+            } else {
+                val b0 = before.sourceInMs
+                val b1 = b0 + before.sourceSpanMs
+                val v0 = after.sourceInMs
+                val v1 = v0 + after.sourceSpanMs
+                val s0 = a.sourceInMs
+                val s1 = s0 + a.sourceSpanMs
+                val shift = a.linkOffsetMs - ((s0 - b0) / before.speed).toLong()
+                val n0 = if (s0 <= b0 + 50) v0 else max(s0, v0)
+                val n1 = if (s1 >= b1 - 50) v1 else min(s1, v1)
+                if (n1 - n0 < 100) a
+                else {
+                    val speed = if (before.speed != after.speed) after.speed else a.speed
+                    a.copy(
+                        speed = speed, sourceInMs = n0,
+                        durationMs = ((n1 - n0) / speed).toLong(),
+                        linkOffsetMs = shift + ((n0 - v0) / after.speed).toLong(),
+                    )
+                }
+            }
+            q = q.mapClip(a.id) { synced }
+        }
+        return q
     }
 
     /** Allowed delta range when trimming [edge] of [c]. Positive delta moves the edge right. */
@@ -417,7 +487,8 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
                 sourceInMs = if (hasSource && original.reversed) original.sourceInMs - (d * original.speed).toLong() else original.sourceInMs,
             )
         }
-        edit(record = false) { it.mapClip(original.id) { trimmed } }
+        val base = undoStack.lastOrNull() ?: project
+        edit(record = false) { it.mapClip(original.id) { trimmed }.syncLinked(original, trimmed, base) }
     }
 
     fun trimToPlayhead(edge: Edge) {
