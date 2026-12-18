@@ -124,7 +124,13 @@ final class PlatformBridge: NSObject, IosBridge, PHPickerViewControllerDelegate,
 
     private static let imageExtensions: Set<String> = ["jpg", "jpeg", "png", "heic", "heif", "gif", "webp", "bmp", "tif", "tiff"]
 
+    // Called from Kotlin worker threads, which never drain an autorelease pool; without one per call,
+    // AVFoundation and Core Image temporaries pile up until iOS ends the app.
     func probe(path: String) -> IosMediaInfo? {
+        autoreleasepool { probeBody(path: path) }
+    }
+
+    private func probeBody(path: String) -> IosMediaInfo? {
         let url = URL(fileURLWithPath: path)
         if Self.imageExtensions.contains(url.pathExtension.lowercased()) {
             guard let img = UIImage(contentsOfFile: path) else { return nil }
@@ -272,7 +278,13 @@ final class PlatformBridge: NSObject, IosBridge, PHPickerViewControllerDelegate,
         return IosFrame(width: Int32(w), height: Int32(h), pixels: data)
     }
 
+    // Called from Kotlin worker threads, which never drain an autorelease pool; without one per call,
+    // AVFoundation and Core Image temporaries pile up until iOS ends the app.
     func videoFrame(path: String, timeMs: Int64, maxSide: Int32, mode: Int32) -> IosFrame? {
+        autoreleasepool { videoFrameBody(path: path, timeMs: timeMs, maxSide: maxSide, mode: mode) }
+    }
+
+    private func videoFrameBody(path: String, timeMs: Int64, maxSide: Int32, mode: Int32) -> IosFrame? {
         let seconds = Double(timeMs) / 1000
         if mode != 0 {
             let r = sequentialReader(for: path)
@@ -296,7 +308,13 @@ final class PlatformBridge: NSObject, IosBridge, PHPickerViewControllerDelegate,
         return frame(from: CIImage(cgImage: cg), maxSide: maxSide)
     }
 
+    // Called from Kotlin worker threads, which never drain an autorelease pool; without one per call,
+    // AVFoundation and Core Image temporaries pile up until iOS ends the app.
     func loadImage(path: String, maxSide: Int32) -> Data? {
+        autoreleasepool { loadImageBody(path: path, maxSide: maxSide) }
+    }
+
+    private func loadImageBody(path: String, maxSide: Int32) -> Data? {
         guard let img = UIImage(contentsOfFile: path) else { return nil }
         let w = img.size.width, h = img.size.height
         let s = min(1, CGFloat(maxSide) / max(w, h))
@@ -309,7 +327,13 @@ final class PlatformBridge: NSObject, IosBridge, PHPickerViewControllerDelegate,
         return out.pngData()
     }
 
+    // Called from Kotlin worker threads, which never drain an autorelease pool; without one per call,
+    // AVFoundation and Core Image temporaries pile up until iOS ends the app.
     func decodeAudio(path: String) -> Data? {
+        autoreleasepool { decodeAudioBody(path: path) }
+    }
+
+    private func decodeAudioBody(path: String) -> Data? {
         let asset = AVURLAsset(url: URL(fileURLWithPath: path))
         guard let track = asset.tracks(withMediaType: .audio).first,
               let reader = try? AVAssetReader(asset: asset) else { return nil }
@@ -440,7 +464,13 @@ final class PlatformBridge: NSObject, IosBridge, PHPickerViewControllerDelegate,
         return true
     }
 
+    // Called from Kotlin worker threads, which never drain an autorelease pool; without one per call,
+    // AVFoundation and Core Image temporaries pile up until iOS ends the app.
     func appendVideoFrame(bgra: Data, ptsUs: Int64) -> Bool {
+        autoreleasepool { appendVideoFrameBody(bgra: bgra, ptsUs: ptsUs) }
+    }
+
+    private func appendVideoFrameBody(bgra: Data, ptsUs: Int64) -> Bool {
         guard let w = videoWriter, let input = videoInput, let ad = adaptor else { lastError = "writer not started"; return false }
         guard waitUntilReady(input, writer: w, timeout: 15) else {
             lastError = w.error?.localizedDescription ?? "video input not ready"
@@ -474,7 +504,13 @@ final class PlatformBridge: NSObject, IosBridge, PHPickerViewControllerDelegate,
         return true
     }
 
+    // Called from Kotlin worker threads, which never drain an autorelease pool; without one per call,
+    // AVFoundation and Core Image temporaries pile up until iOS ends the app.
     func appendAudio(pcm: Data, startFrame: Int64) -> Bool {
+        autoreleasepool { appendAudioBody(pcm: pcm, startFrame: startFrame) }
+    }
+
+    private func appendAudioBody(pcm: Data, startFrame: Int64) -> Bool {
         guard let aw = audioWriter, let input = audioInput, let format = audioFormat, !pcm.isEmpty else { return true }
         guard waitUntilReady(input, writer: aw, timeout: 5) else { return aw.status == .failed }
         var block: CMBlockBuffer?

@@ -11,6 +11,7 @@ import com.gursoft.vidcat.platform.Platform
 import com.gursoft.vidcat.platform.PreviewAudioPlayer
 import com.gursoft.vidcat.platform.SAMPLE_RATE
 import com.gursoft.vidcat.platform.VideoEncoder
+import kotlinx.cinterop.autoreleasepool
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.Dispatchers
@@ -86,7 +87,7 @@ class IosPlatform(private val bridge: IosBridge) : Platform {
     }
 
     override suspend fun videoFrame(path: String, timeMs: Long, maxSide: Int, mode: com.gursoft.vidcat.platform.FrameMode): ImageBitmap? = withContext(Dispatchers.Default) {
-        val f = bridge.videoFrame(path, timeMs, maxSide, mode.ordinal) ?: return@withContext null
+        val f = autoreleasepool { bridge.videoFrame(path, timeMs, maxSide, mode.ordinal) } ?: return@withContext null
         if (f.width <= 0 || f.height <= 0 || f.pixels.length.toInt() < f.width * f.height * 4) return@withContext null
         // Raw pixels make a ready raster image; it draws the same on the screen and into export frames.
         val bmp = Bitmap()
@@ -152,10 +153,18 @@ private class IosEncoder(private val bridge: IosBridge, private val audio: Audio
     private var audioFrames = 0L
     private var pending: ShortArray? = null
 
+    private var frameCount = 0
+
+    @OptIn(kotlin.native.runtime.NativeRuntimeApi::class)
     override suspend fun writeFrame(argb: IntArray, ptsUs: Long) {
         withContext(Dispatchers.Default) {
-            if (!bridge.appendVideoFrame(argb.toBgraNSData(), ptsUs)) error("video frame: ${bridge.lastWriterError() ?: "unknown"}")
-            feedAudio(until = (ptsUs + 300_000) * SAMPLE_RATE / 1_000_000)
+            autoreleasepool {
+                if (!bridge.appendVideoFrame(argb.toBgraNSData(), ptsUs)) error("video frame: ${bridge.lastWriterError() ?: "unknown"}")
+                feedAudio(until = (ptsUs + 300_000) * SAMPLE_RATE / 1_000_000)
+            }
+            // Decoded frames hold native pixel memory the collector doesn't see; free it regularly
+            // so a long export doesn't run out of memory.
+            if (++frameCount % 30 == 0) kotlin.native.runtime.GC.collect()
         }
     }
 
