@@ -80,6 +80,7 @@ fun ProjectsScreen(
     onDelete: (Project) -> Unit,
 ) {
     var choosingFormat by remember { mutableStateOf(false) }
+    var limitReached by remember { mutableStateOf(false) }
 
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 156.dp),
@@ -120,7 +121,9 @@ fun ProjectsScreen(
             }
         }
         item {
-            Column(Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) { choosingFormat = true }) {
+            Column(Modifier.clip(RoundedCornerShape(10.dp)).clickable(role = Role.Button) {
+                if (com.gursoft.vidcat.Pro.canAddProject(projects.size)) choosingFormat = true else limitReached = true
+            }) {
                 Box(
                     Modifier.fillMaxWidth().aspectRatio(16f / 9f).drawBehind {
                         drawRoundRect(Palette.Rule, cornerRadius = CornerRadius(10.dp.toPx()), style = Stroke(1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 5.dp.toPx()))))
@@ -129,10 +132,41 @@ fun ProjectsScreen(
                 ) { Icon(Icons.Rounded.Add, null, tint = Palette.TextHi, modifier = Modifier.size(28.dp)) }
                 Spacer(Modifier.height(8.dp))
                 Text(t("Yeni proje", "New project"), style = MaterialTheme.typography.titleSmall, color = Palette.TextHi)
-                Text(t("Önce biçimi seçin", "Pick a format first"), style = MaterialTheme.typography.bodySmall, color = Palette.TextLo)
+                Text(
+                    if (com.gursoft.vidcat.Pro.isPro) t("Önce biçimi seçin", "Pick a format first")
+                    else t("${projects.size.coerceAtMost(3)}/${com.gursoft.vidcat.Pro.FREE_PROJECT_LIMIT} ücretsiz proje", "${projects.size.coerceAtMost(3)}/${com.gursoft.vidcat.Pro.FREE_PROJECT_LIMIT} free projects"),
+                    style = MaterialTheme.typography.bodySmall, color = Palette.TextLo,
+                )
             }
         }
-        items(projects, key = { it.id }) { p -> ProjectTile(p, frames, onOpen, onDuplicate, onDelete) }
+        items(projects, key = { it.id }) { p ->
+            ProjectTile(p, frames, onOpen, { if (com.gursoft.vidcat.Pro.canAddProject(projects.size)) onDuplicate(it) else limitReached = true }, onDelete)
+        }
+    }
+
+    if (limitReached) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { limitReached = false },
+            containerColor = Palette.Panel,
+            title = { Text(t("Proje sınırına ulaştın", "Project limit reached"), color = Palette.TextHi) },
+            text = {
+                Text(
+                    t(
+                        "Ücretsiz sürümde en fazla ${com.gursoft.vidcat.Pro.FREE_PROJECT_LIMIT} proje tutabilirsin. Yeni proje için birini sil ya da sınırsız proje için Pro'ya geç.",
+                        "The free version keeps up to ${com.gursoft.vidcat.Pro.FREE_PROJECT_LIMIT} projects. Delete one to start a new project, or go Pro for unlimited projects.",
+                    ),
+                    color = Palette.TextLo,
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { limitReached = false; com.gursoft.vidcat.Pro.openPaywall() }) {
+                    Text(t("👑 Pro'ya Geç", "👑 Go Pro"), color = Palette.Safelight)
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { limitReached = false }) { Text(t("Tamam", "OK"), color = Palette.TextHi) }
+            },
+        )
     }
 
     if (choosingFormat) {

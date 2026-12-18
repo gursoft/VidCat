@@ -42,6 +42,11 @@ enum class ProPlan(val productId: String, val fallbackPrice: String) {
  * on disk so Pro keeps working offline.
  */
 object Pro {
+    /** How many projects a free user can keep. Deleting one frees a place. */
+    const val FREE_PROJECT_LIMIT = 3
+
+    fun canAddProject(count: Int) = isPro || count < FREE_PROJECT_LIMIT
+
     var isPro by mutableStateOf(false)
         private set
     var paywallOpen by mutableStateOf(false)
