@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import com.gursoft.vidcat.model.ChromaKey
+import com.gursoft.vidcat.platform.FrameMode
 import com.gursoft.vidcat.platform.Platform
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,12 +20,12 @@ interface FrameSource {
     fun image(path: String, maxSide: Int, chroma: ChromaKey?): ImageBitmap?
 }
 
-internal data class FrameRequest(val path: String, val frameMs: Long, val maxSide: Int, val chroma: ChromaKey?, val exact: Boolean, val isImage: Boolean) {
+internal data class FrameRequest(val path: String, val frameMs: Long, val maxSide: Int, val chroma: ChromaKey?, val mode: FrameMode, val isImage: Boolean) {
     val key: String = "$path|$frameMs|$maxSide|${chroma?.takeIf { it.enabled }?.hashCode() ?: 0}|$isImage"
 }
 
 internal suspend fun loadFrame(platform: Platform, r: FrameRequest): ImageBitmap? {
-    val bmp = if (r.isImage) platform.image(r.path, r.maxSide) else platform.videoFrame(r.path, r.frameMs, r.maxSide, r.exact)
+    val bmp = if (r.isImage) platform.image(r.path, r.maxSide) else platform.videoFrame(r.path, r.frameMs, r.maxSide, r.mode)
     bmp ?: return null
     val key = r.chroma?.takeIf { it.enabled } ?: return bmp
     return withContext(Dispatchers.Default) { Chroma.apply(platform, bmp, key) }
@@ -55,11 +56,11 @@ class FrameProvider(private val platform: Platform, private val scope: Coroutine
 
     override fun video(path: String, srcMs: Long, maxSide: Int, chroma: ChromaKey?, exact: Boolean): ImageBitmap? {
         val frameMs = srcMs / 40 * 40
-        return lookup(FrameRequest(path, frameMs, maxSide, chroma, exact, isImage = false))
+        return lookup(FrameRequest(path, frameMs, maxSide, chroma, if (exact) FrameMode.Preview else FrameMode.Thumb, isImage = false))
     }
 
     override fun image(path: String, maxSide: Int, chroma: ChromaKey?): ImageBitmap? =
-        lookup(FrameRequest(path, 0, maxSide, chroma, exact = true, isImage = true))
+        lookup(FrameRequest(path, 0, maxSide, chroma, FrameMode.Preview, isImage = true))
 
     /** Warms the cache, e.g. for frames just ahead of the playhead. */
     fun prefetch(path: String, srcMs: Long, maxSide: Int, chroma: ChromaKey?) {
@@ -146,10 +147,10 @@ class ExportFrames(private val platform: Platform) : FrameSource {
     private val used = HashSet<String>()
 
     override fun video(path: String, srcMs: Long, maxSide: Int, chroma: ChromaKey?, exact: Boolean): ImageBitmap? =
-        get(FrameRequest(path, srcMs, maxSide, chroma, exact = true, isImage = false))
+        get(FrameRequest(path, srcMs, maxSide, chroma, FrameMode.Export, isImage = false))
 
     override fun image(path: String, maxSide: Int, chroma: ChromaKey?): ImageBitmap? =
-        get(FrameRequest(path, 0, maxSide, chroma, exact = true, isImage = true))
+        get(FrameRequest(path, 0, maxSide, chroma, FrameMode.Export, isImage = true))
 
     private fun get(r: FrameRequest): ImageBitmap? {
         used += r.key

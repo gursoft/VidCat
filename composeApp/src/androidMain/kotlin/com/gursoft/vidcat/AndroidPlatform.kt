@@ -147,13 +147,13 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
         }.getOrNull()
     }
 
-    override suspend fun videoFrame(path: String, timeMs: Long, maxSide: Int, exact: Boolean): ImageBitmap? = withContext(Dispatchers.IO) {
+    override suspend fun videoFrame(path: String, timeMs: Long, maxSide: Int, mode: com.gursoft.vidcat.platform.FrameMode): ImageBitmap? = withContext(Dispatchers.IO) {
         runCatching {
             val h = handle(path)
             val s = min(1f, maxSide.toFloat() / max(1, max(h.width, h.height)))
             val dw = max(2, (h.width * s).roundToInt())
             val dh = max(2, (h.height * s).roundToInt())
-            val option = if (exact) MediaMetadataRetriever.OPTION_CLOSEST else MediaMetadataRetriever.OPTION_CLOSEST_SYNC
+            val option = if (mode != com.gursoft.vidcat.platform.FrameMode.Thumb) MediaMetadataRetriever.OPTION_CLOSEST else MediaMetadataRetriever.OPTION_CLOSEST_SYNC
             val bmp = synchronized(h) { h.retriever.getScaledFrameAtTime(timeMs * 1000, option, dw, dh) }
             bmp?.let { ensureSoftware(it).asImageBitmap() }
         }.getOrNull()

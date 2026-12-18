@@ -43,6 +43,8 @@ interface PreviewAudioPlayer {
  */
 interface Platform {
     val languageCode: String
+    /** True when video frames decode fastest in time order; jumping ahead to prefetch would only slow it down. */
+    val sequentialFrames: Boolean get() = false
     val appDir: String
     val cacheDir: String
 
@@ -50,7 +52,7 @@ interface Platform {
     fun pickMedia(kind: PickKind, onResult: (List<String>) -> Unit)
 
     suspend fun probe(path: String): MediaInfo?
-    suspend fun videoFrame(path: String, timeMs: Long, maxSide: Int, exact: Boolean): ImageBitmap?
+    suspend fun videoFrame(path: String, timeMs: Long, maxSide: Int, mode: FrameMode): ImageBitmap?
     suspend fun image(path: String, maxSide: Int): ImageBitmap?
     /** Whole audio track decoded to 44.1 kHz stereo interleaved 16-bit PCM. */
     suspend fun decodeAudio(path: String): ShortArray?
@@ -69,3 +71,13 @@ interface Platform {
 }
 
 const val SAMPLE_RATE = 44_100
+
+/** How a video frame is used, which decides how it is decoded. */
+enum class FrameMode {
+    /** Timeline and project thumbnails: any nearby frame will do, found fast. */
+    Thumb,
+    /** Editor preview: frames come in playback order, a frame a few ms off is fine. */
+    Preview,
+    /** Export: the exact frame, in order. */
+    Export,
+}

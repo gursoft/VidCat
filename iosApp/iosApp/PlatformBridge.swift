@@ -1,5 +1,6 @@
 import UIKit
 import AVFoundation
+import CoreImage
 import Photos
 import PhotosUI
 import UniformTypeIdentifiers
@@ -163,16 +164,135 @@ final class PlatformBridge: NSObject, IosBridge, PHPickerViewControllerDelegate,
         return g
     }
 
-    func videoFrame(path: String, timeMs: Int64, maxSide: Int32, exact: Bool) -> Data? {
+    /// Decodes a video front to back. Playback and export ask for frames in time order, so each frame
+    /// costs one decode step instead of a seek from the previous key frame.
+    private final class SequentialReader {
+        let asset: AVURLAsset
+        let track: AVAssetTrack?
+        let orientation: CGImagePropertyOrientation
+        let lock = NSLock()
+        private var reader: AVAssetReader?
+        private var output: AVAssetReaderTrackOutput?
+        private var current: CVPixelBuffer?
+        private var currentPts = -1.0
+        private var lookahead: CMSampleBuffer?
+        private var ended = false
+
+        init(path: String) {
+            asset = AVURLAsset(url: URL(fileURLWithPath: path))
+            track = asset.tracks(withMediaType: .video).first
+            let t = track?.preferredTransform ?? .identity
+            let angle = atan2(t.b, t.a) * 180 / .pi
+            switch Int((angle / 90).rounded()) {
+            case 1: orientation = .right
+            case -1: orientation = .left
+            case 2, -2: orientation = .down
+            default: orientation = .up
+            }
+        }
+
+        private func restart(at seconds: Double) -> Bool {
+            reader?.cancelReading()
+            reader = nil; output = nil; current = nil; lookahead = nil; currentPts = -1; ended = false
+            guard let track = track, let r = try? AVAssetReader(asset: asset) else { return false }
+            let out = AVAssetReaderTrackOutput(track: track, outputSettings: [
+                kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            ])
+            out.alwaysCopiesSampleData = false
+            guard r.canAdd(out) else { return false }
+            r.add(out)
+            r.timeRange = CMTimeRange(start: CMTime(seconds: max(0, seconds), preferredTimescale: 600), duration: .positiveInfinity)
+            guard r.startReading() else { return false }
+            reader = r; output = out
+            return true
+        }
+
+        /// The frame on screen at [seconds]. [backTolerance] allows reusing the current frame when the
+        /// request is slightly behind it, which happens when two preview requests finish out of order.
+        func frame(at seconds: Double, backTolerance: Double) -> CVPixelBuffer? {
+            let behind = current != nil && seconds < currentPts - 0.001
+            let farAhead = current != nil && seconds > currentPts + 1.5
+            if reader == nil || reader?.status == .failed || farAhead || (behind && currentPts - seconds > backTolerance) {
+                guard restart(at: seconds) else { return nil }
+            } else if behind {
+                return current
+            }
+            while !ended {
+                if lookahead == nil {
+                    guard let out = output, reader?.status == .reading, let next = out.copyNextSampleBuffer() else { ended = true; break }
+                    if CMSampleBufferGetImageBuffer(next) == nil { continue }
+                    lookahead = next
+                }
+                guard let next = lookahead else { break }
+                let pts = CMSampleBufferGetPresentationTimeStamp(next).seconds
+                if current == nil || pts <= seconds + 0.0005 {
+                    current = CMSampleBufferGetImageBuffer(next)
+                    currentPts = pts
+                    lookahead = nil
+                } else {
+                    break
+                }
+            }
+            return current
+        }
+    }
+
+    private let readersLock = NSLock()
+    private var readers: [String: SequentialReader] = [:]
+
+    private func sequentialReader(for path: String) -> SequentialReader {
+        readersLock.lock()
+        defer { readersLock.unlock() }
+        if let r = readers[path] { return r }
+        if readers.count > 6 { readers.removeAll() }
+        let r = SequentialReader(path: path)
+        readers[path] = r
+        return r
+    }
+
+    private let ciContext = CIContext(options: [.cacheIntermediates: false])
+
+    private func frame(from image: CIImage, maxSide: Int32) -> IosFrame? {
+        var img = image
+        let longer = max(img.extent.width, img.extent.height)
+        guard longer > 0 else { return nil }
+        let scale = min(1, CGFloat(maxSide) / longer)
+        if scale < 1 { img = img.transformed(by: CGAffineTransform(scaleX: scale, y: scale)) }
+        img = img.transformed(by: CGAffineTransform(translationX: -img.extent.origin.x, y: -img.extent.origin.y))
+        let w = max(1, Int(img.extent.width.rounded(.down)))
+        let h = max(1, Int(img.extent.height.rounded(.down)))
+        var data = Data(count: w * h * 4)
+        data.withUnsafeMutableBytes { (ptr: UnsafeMutableRawBufferPointer) in
+            guard let base = ptr.baseAddress else { return }
+            ciContext.render(img, toBitmap: base, rowBytes: w * 4,
+                             bounds: CGRect(x: 0, y: 0, width: w, height: h),
+                             format: .BGRA8, colorSpace: CGColorSpace(name: CGColorSpace.sRGB))
+        }
+        return IosFrame(width: Int32(w), height: Int32(h), pixels: data)
+    }
+
+    func videoFrame(path: String, timeMs: Int64, maxSide: Int32, mode: Int32) -> IosFrame? {
+        let seconds = Double(timeMs) / 1000
+        if mode != 0 {
+            let r = sequentialReader(for: path)
+            r.lock.lock()
+            let buffer = r.frame(at: seconds, backTolerance: mode == 1 ? 0.3 : 0)
+            let orientation = r.orientation
+            r.lock.unlock()
+            if let pb = buffer {
+                return frame(from: CIImage(cvPixelBuffer: pb).oriented(orientation), maxSide: maxSide)
+            }
+        }
+        // Thumbnails, and a fallback if the reader can't open the file.
         let g = generator(for: path)
         g.lock.lock()
         defer { g.lock.unlock() }
         g.generator.maximumSize = CGSize(width: CGFloat(maxSide), height: CGFloat(maxSide))
-        let tolerance = exact ? CMTime.zero : CMTime(value: 1, timescale: 4)
+        let tolerance = mode == 0 ? CMTime(value: 1, timescale: 4) : CMTime(value: 1, timescale: 30)
         g.generator.requestedTimeToleranceBefore = tolerance
         g.generator.requestedTimeToleranceAfter = tolerance
         guard let cg = try? g.generator.copyCGImage(at: CMTime(value: timeMs, timescale: 1000), actualTime: nil) else { return nil }
-        return UIImage(cgImage: cg).jpegData(compressionQuality: exact ? 0.95 : 0.8)
+        return frame(from: CIImage(cgImage: cg), maxSide: maxSide)
     }
 
     func loadImage(path: String, maxSide: Int32) -> Data? {

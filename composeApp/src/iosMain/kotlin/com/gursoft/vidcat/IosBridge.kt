@@ -15,8 +15,11 @@ interface IosBridge {
     fun pickMedia(kind: Int, callback: PickCallback)
 
     fun probe(path: String): IosMediaInfo?
-    /** JPEG data of the frame, scaled so its longer side is at most maxSide. */
-    fun videoFrame(path: String, timeMs: Long, maxSide: Int, exact: Boolean): NSData?
+    /**
+     * The frame as premultiplied BGRA pixels, orientation applied, scaled so its longer side is at most
+     * maxSide. mode: 0 = thumbnail (nearest fast frame), 1 = preview, 2 = export (exact frame).
+     */
+    fun videoFrame(path: String, timeMs: Long, maxSide: Int, mode: Int): IosFrame?
     /** PNG data, orientation applied, scaled to maxSide. */
     fun loadImage(path: String, maxSide: Int): NSData?
     /** 44.1 kHz stereo interleaved signed 16-bit little-endian PCM. */
@@ -56,3 +59,5 @@ class IosMediaInfo(
     val height: Int,
     val hasAudio: Boolean,
 )
+
+class IosFrame(val width: Int, val height: Int, val pixels: NSData)

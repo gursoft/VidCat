@@ -50,6 +50,7 @@ internal fun NSData.toShortArray(): ShortArray {
 
 class IosPlatform(private val bridge: IosBridge) : Platform {
     override val languageCode: String = bridge.languageCode()
+    override val sequentialFrames: Boolean get() = true
     override val appDir: String = bridge.appDirectory()
     override val cacheDir: String = bridge.cacheDirectory()
 
@@ -66,8 +67,14 @@ class IosPlatform(private val bridge: IosBridge) : Platform {
         }
     }
 
-    override suspend fun videoFrame(path: String, timeMs: Long, maxSide: Int, exact: Boolean): ImageBitmap? = withContext(Dispatchers.Default) {
-        bridge.videoFrame(path, timeMs, maxSide, exact)?.let { decode(it) }
+    override suspend fun videoFrame(path: String, timeMs: Long, maxSide: Int, mode: com.gursoft.vidcat.platform.FrameMode): ImageBitmap? = withContext(Dispatchers.Default) {
+        val f = bridge.videoFrame(path, timeMs, maxSide, mode.ordinal) ?: return@withContext null
+        if (f.width <= 0 || f.height <= 0 || f.pixels.length.toInt() < f.width * f.height * 4) return@withContext null
+        // Raw pixels make a ready raster image; it draws the same on the screen and into export frames.
+        val bmp = Bitmap()
+        bmp.installPixels(ImageInfo(f.width, f.height, ColorType.BGRA_8888, ColorAlphaType.PREMUL), f.pixels.toByteArray(), f.width * 4)
+        bmp.setImmutable()
+        bmp.asComposeImageBitmap()
     }
 
     override suspend fun image(path: String, maxSide: Int): ImageBitmap? = withContext(Dispatchers.Default) {
@@ -75,7 +82,11 @@ class IosPlatform(private val bridge: IosBridge) : Platform {
     }
 
     private fun decode(data: NSData): ImageBitmap? =
-        runCatching { Image.makeFromEncoded(data.toByteArray()).toComposeImageBitmap() }.getOrNull()
+        runCatching {
+            val image = Image.makeFromEncoded(data.toByteArray())
+            // Decode now into a raster bitmap, so it draws the same into export frames as on screen.
+            Bitmap.makeFromImage(image).apply { setImmutable() }.asComposeImageBitmap()
+        }.getOrNull()
 
     override suspend fun decodeAudio(path: String): ShortArray? = withContext(Dispatchers.Default) {
         bridge.decodeAudio(path)?.toShortArray()

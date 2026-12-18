@@ -154,7 +154,7 @@ fun EditorScreen(
             val now = withFrameMillis { it }
             state.timeMs = (state.timeMs + (now - last)).coerceAtMost(state.durationMs)
             last = now
-            if (now - prefetchAt > 120) {
+            if (!platform.sequentialFrames && now - prefetchAt > 120) {
                 prefetchAt = now
                 val ahead = state.timeMs + 250
                 state.project.tracks.filter { it.kind == TrackKind.Visual && !it.hidden }.forEach { tr ->
