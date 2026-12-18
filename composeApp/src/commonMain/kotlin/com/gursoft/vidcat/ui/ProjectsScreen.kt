@@ -47,7 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Row
 import com.gursoft.vidcat.res.Res
-import com.gursoft.vidcat.res.logo
+import com.gursoft.vidcat.res.logo_dark
 import org.jetbrains.compose.resources.painterResource
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -91,15 +91,11 @@ fun ProjectsScreen(
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.padding(bottom = 4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // The logo's lettering is dark, so it sits on a white plate like the app icon.
+                    // Light-lettered logo with a transparent background, made for the dark screen.
                     androidx.compose.foundation.Image(
-                        painter = painterResource(Res.drawable.logo),
+                        painter = painterResource(Res.drawable.logo_dark),
                         contentDescription = "VidCat",
-                        modifier = Modifier
-                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                            .background(androidx.compose.ui.graphics.Color.White)
-                            .padding(horizontal = 14.dp, vertical = 8.dp)
-                            .height(44.dp),
+                        modifier = Modifier.height(52.dp),
                     )
                     Spacer(Modifier.weight(1f))
                     Text(

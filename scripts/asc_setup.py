@@ -262,7 +262,9 @@ if iap:
                                "availableTerritories": {"data": [{"type": "territories", "id": t} for t in territories]}}}})
         print("  available in all territories")
 
-    if not call("GET", f"/v2/inAppPurchases/{iid}/iapPriceSchedule", quiet=True):
+    schedule = call("GET", f"/v2/inAppPurchases/{iid}/iapPriceSchedule", quiet=True)
+    manual = call("GET", f"/v1/inAppPurchasePriceSchedules/{schedule['data']['id']}/manualPrices?limit=1", quiet=True) if schedule and schedule.get("data") else None
+    if not manual or not manual.get("data"):
         pts, _ = get_all(f"/v2/inAppPurchases/{iid}/pricePoints?filter[territory]=USA&limit=200")
         us = next((p for p in pts if price_eq(p["attributes"]["customerPrice"], LIFETIME["usd"])), None)
         if us:
