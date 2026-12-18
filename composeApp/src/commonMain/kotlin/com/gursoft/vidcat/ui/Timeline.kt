@@ -281,12 +281,10 @@ fun Timeline(state: EditorState, frames: FrameProvider, audio: AudioCache, modif
                             if (zoom != 1f) state.zoomDpPerSec = (state.zoomDpPerSec * zoom).coerceIn(6f, 800f)
                             val pan = ev.calculatePan()
                             val pps = state.zoomDpPerSec * density
-                            val center = 44.dp.toPx() + (size.width - 44.dp.toPx()) / 2f
-                            val flush = TimelineLayout(this, size.width.toFloat(), state.project, 0f, state.zoomDpPerSec, state.timeMs).cx < center - 1f
-                            // Near 0:00 the tracks stay put and the playhead follows the finger;
-                            // past the middle the tracks slide under a fixed playhead.
+                            // Swiping right always goes back in time. Near 0:00 the tracks are already
+                            // against the left edge, so the playhead moves left instead, down to 0:00.
                             val delta = (pan.x / pps * 1000f).toLong()
-                            state.timeMs = (if (flush) state.timeMs + delta else state.timeMs - delta).coerceIn(0L, state.durationMs)
+                            state.timeMs = (state.timeMs - delta).coerceIn(0L, state.durationMs)
                             val lay = TimelineLayout(this, size.width.toFloat(), state.project, 0f, state.zoomDpPerSec, state.timeMs)
                             val maxScroll = (lay.contentHeight - size.height).coerceAtLeast(0f)
                             scroll = (scroll - pan.y).coerceIn(0f, maxScroll)
