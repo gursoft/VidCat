@@ -651,18 +651,25 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
         tr.kind == TrackKind.Visual && (tr.main || tr.clips.any { it.type == ClipType.Video || it.type == ClipType.Image })
     }
 
-    /** Lifts the selected main-video clip onto a layer above, keeping its place in time. */
-    fun moveMainToLayer() {
-        val c = selected ?: return
+    /**
+     * Lifts a main-video clip onto a layer above, keeping its place in time: onto the layer at
+     * [targetIndex] when it has room there, otherwise onto the first layer with room.
+     */
+    fun moveMainToLayer(clipId: Long? = selectedId, targetIndex: Int? = null, record: Boolean = true) {
+        val c = clipId?.let { id -> project.find(id)?.second } ?: return
         val main = project.mainTrack ?: return
         if (main.clips.none { it.id == c.id }) return
-        checkpoint()
+        if (record) checkpoint()
         val lifted = c.copy(
             transition = Transition(),
             transform = Transform(x = 0.5f, y = 0.5f, scale = 1f),
         )
         edit(record = false) { p ->
-            p.replaceTrack(main.copy(clips = main.clips.filter { it.id != c.id })).placeOverlay(lifted)
+            val without = p.replaceTrack(main.copy(clips = main.clips.filter { it.id != c.id }))
+            val target = targetIndex?.let { without.tracks.getOrNull(it) }
+            if (target != null && target.kind == TrackKind.Visual && !target.main && target.isFree(lifted.startMs, lifted.endMs)) {
+                without.replaceTrack(target.copy(clips = target.clips + lifted))
+            } else without.placeOverlay(lifted)
         }
         if (project.find(c.id)?.let { project.tracks[it.first].main } == false) {
             select(c.id)
@@ -670,12 +677,13 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
         }
     }
 
-    /** Puts the selected layer clip back into the main video, where its start time falls. */
-    fun moveLayerToMain() {
-        val c = selected ?: return
+    /** Puts a layer clip back into the main video, where its start time falls. */
+    fun moveLayerToMain(clipId: Long? = selectedId, record: Boolean = true) {
+        val c = clipId?.let { id -> project.find(id)?.second } ?: return
+        if (c.type != ClipType.Video && c.type != ClipType.Image) return
         val main = project.mainTrack ?: return
         if (main.clips.any { it.id == c.id }) return
-        checkpoint()
+        if (record) checkpoint()
         edit(record = false) { p ->
             val without = p.mapTracks { tr -> tr.copy(clips = tr.clips.filter { it.id != c.id }) }
             val m = without.mainTrack ?: return@edit p

@@ -86,7 +86,8 @@ private class TimelineLayout(density: Density, val width: Float, val project: Pr
         val gap = with(density) { 4.dp.toPx() }
         var y = ruler + gap - scroll
         val list = ArrayList<RowLayout>()
-        project.tracks.forEachIndexed { i, tr ->
+        for (i in displayOrder(project)) {
+            val tr = project.tracks[i]
             val h = with(density) { (if (tr.main) 58.dp else 40.dp).toPx() }
             list += RowLayout(tr, i, y, h)
             y += h + gap
@@ -101,6 +102,33 @@ private class TimelineLayout(density: Density, val width: Float, val project: Pr
 }
 
 private enum class Gesture { Tap, Long, Pan }
+
+/**
+ * Track indexes in the order rows are shown. Each video layer is followed by the sound
+ * separated from its videos, so a video and its sound sit one under the other; sound that
+ * belongs to no video (music, voice-over) comes last.
+ */
+private fun displayOrder(project: Project): List<Int> {
+    val tracks = project.tracks
+    val videoTrackOfPath = HashMap<String, Int>()
+    tracks.forEachIndexed { i, tr ->
+        if (tr.kind == TrackKind.Visual) tr.clips.forEach { c -> if (c.type == ClipType.Video) c.path?.let { videoTrackOfPath.getOrPut(it) { i } } }
+    }
+    val owner = HashMap<Int, Int>()
+    tracks.forEachIndexed { i, tr ->
+        if (tr.kind != TrackKind.Audio) return@forEachIndexed
+        val votes = tr.clips.mapNotNull { c -> c.path?.let { videoTrackOfPath[it] } }
+        votes.groupingBy { it }.eachCount().maxByOrNull { it.value }?.let { owner[i] = it.key }
+    }
+    val order = ArrayList<Int>()
+    tracks.forEachIndexed { i, tr ->
+        if (tr.kind != TrackKind.Visual) return@forEachIndexed
+        order += i
+        owner.filterValues { it == i }.keys.sorted().forEach { order += it }
+    }
+    tracks.indices.filter { it !in order }.forEach { order += it }
+    return order
+}
 
 /**
  * Multi-track timeline. The playhead stays centered and the tracks slide under it.
@@ -260,11 +288,18 @@ fun Timeline(state: EditorState, frames: FrameProvider, audio: AudioCache, modif
                                 state.moveLive(clip, delta)
                             }
                         }
-                        if (track.main) {
-                            state.reorderMain(clip.id, clip.startMs + clip.durationMs / 2 + (totalX / l.pps * 1000f).toLong())
-                        } else {
-                            val target = TimelineLayout(this, size.width.toFloat(), state.project, scroll, state.zoomDpPerSec, state.timeMs).rowAt(lastY)
-                            if (target != null && target.track.id != track.id) state.moveToTrack(clip.id, target.index)
+                        val drop = TimelineLayout(this, size.width.toFloat(), state.project, scroll, state.zoomDpPerSec, state.timeMs)
+                        val target = drop.rowAt(lastY)
+                        val aboveAll = target == null && drop.rows.isNotEmpty() && lastY < drop.rows.first().top
+                        val isPicture = clip.type == ClipType.Video || clip.type == ClipType.Image
+                        when {
+                            // Main video → a layer: dropped on a video/text layer row, or above every row.
+                            track.main && (aboveAll || (target != null && target.track.kind == TrackKind.Visual && !target.track.main)) ->
+                                state.moveMainToLayer(clip.id, target?.index, record = false)
+                            track.main -> state.reorderMain(clip.id, clip.startMs + clip.durationMs / 2 + (totalX / l.pps * 1000f).toLong())
+                            // A layer's video or picture dropped on the main video row joins it.
+                            isPicture && target != null && target.track.main -> state.moveLayerToMain(clip.id, record = false)
+                            target != null && target.track.id != track.id -> state.moveToTrack(clip.id, target.index)
                         }
                         dragClipId = null
                         dragDx = 0f
@@ -337,7 +372,8 @@ fun Timeline(state: EditorState, frames: FrameProvider, audio: AudioCache, modif
                 val painter = when {
                     row.track.kind == TrackKind.Audio -> if (row.track.muted) volOff else vol
                     row.track.hidden -> eyeOff
-                    row.track.main -> movie
+                    // Layers with video or pictures show the film mark like the main video; tap it to hide the layer.
+                    row.track.main || row.track.clips.any { it.type == ClipType.Video || it.type == ClipType.Image } -> movie
                     else -> eye
                 }
                 val s = 18.dp.toPx()

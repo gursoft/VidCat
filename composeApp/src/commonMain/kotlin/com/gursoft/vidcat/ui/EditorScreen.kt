@@ -388,10 +388,10 @@ private fun ClipTools(state: EditorState, clip: Clip, toggle: (Panel) -> Unit) {
         ToolButton(Icons.Rounded.OpenWith, t("Dönüştür", "Transform"), { toggle(Panel.Transform) }, active = panel == Panel.Transform)
     }
     if (main && isMedia) {
-        ToolButton(Icons.Rounded.Layers, t("Katmana taşı", "To a layer"), state::moveMainToLayer)
+        ToolButton(Icons.Rounded.Layers, t("Katmana taşı", "To a layer"), { state.moveMainToLayer() })
     }
     if (overlayVisual && isMedia) {
-        ToolButton(Icons.Rounded.VideoLibrary, t("Ana videoya al", "To main video"), state::moveLayerToMain)
+        ToolButton(Icons.Rounded.VideoLibrary, t("Ana videoya al", "To main video"), { state.moveLayerToMain() })
     }
     if (overlayVisual) {
         ToolButton(Icons.Rounded.Animation, t("Animasyon", "Animation"), { toggle(Panel.Animation) }, active = panel == Panel.Animation)
