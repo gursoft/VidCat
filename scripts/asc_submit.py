@@ -60,7 +60,8 @@ ENUMS = {"alcoholTobaccoOrDrugUseOrReferences", "contests", "gamblingSimulated",
          "matureOrSuggestiveThemes", "medicalOrTreatmentInformation", "profanityOrCrudeHumor", "sexualContentGraphicAndNudity",
          "sexualContentOrNudity", "violenceCartoonOrFantasy", "violenceRealistic", "violenceRealisticProlongedGraphicOrSadistic"}
 BOOLS = {"gambling", "unrestrictedWebAccess", "lootBox", "messagingAndChat", "parentalControls", "ageAssurance",
-         "userGeneratedContent", "advertising", "healthOrWellnessTopics", "seventeenPlus"}
+         "userGeneratedContent", "advertising", "healthOrWellnessTopics", "seventeenPlus",
+         "socialMedia", "datingAndRelationships", "sharedLocation"}
 age = call("GET", f"/v1/appInfos/{aid}/ageRatingDeclaration", quiet=True)
 if age and age.get("data"):
     a = age["data"]
@@ -95,7 +96,17 @@ if not app["attributes"].get("contentRightsDeclaration"):
 avail = call("GET", f"/v1/apps/{APP}/appAvailabilityV2", quiet=True)
 print("availability:", "set" if avail and avail.get("data") else "NOT SET")
 if not (avail and avail.get("data")):
-    missing.append("app availability (countries) not set")
+    terr = [t["id"] for t in get_all("/v1/territories?limit=200")[0]]
+    res = call("POST", "/v2/appAvailabilities", {
+        "data": {"type": "appAvailabilities", "attributes": {"availableInNewTerritories": True},
+                 "relationships": {"app": {"data": {"type": "apps", "id": APP}},
+                                   "territoryAvailabilities": {"data": [{"type": "territoryAvailabilities", "id": f"${{{t}}}"} for t in terr]}}},
+        "included": [{"type": "territoryAvailabilities", "id": f"${{{t}}}", "attributes": {"available": True},
+                      "relationships": {"territory": {"data": {"type": "territories", "id": t}}}} for t in terr]})
+    if res:
+        print(f"available in all {len(terr)} countries")
+    else:
+        missing.append("app availability (countries) not set")
 
 # Version metadata and screenshots
 for l in get_all(f"/v1/appStoreVersions/{vid}/appStoreVersionLocalizations")[0]:
