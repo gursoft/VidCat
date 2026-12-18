@@ -64,7 +64,7 @@ object Pro {
         store = s
         s.start(ProPlan.entries.map { it.productId }, object : StoreListener {
             override fun onProducts(prices: Map<String, String>) { Pro.prices = prices }
-            override fun onEntitlement(pro: Boolean) = setPro(pro)
+            override fun onEntitlement(pro: Boolean) = updateMembership(pro)
             override fun onFinished(outcome: String) {
                 busy = false
                 notice = when (outcome) {
@@ -80,7 +80,7 @@ object Pro {
         })
     }
 
-    private fun setPro(pro: Boolean) {
+    private fun updateMembership(pro: Boolean) {
         isPro = pro
         val p = platform ?: return
         cacheFile?.let { p.writeText(it, if (pro) "1" else "0") }

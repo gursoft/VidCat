@@ -1,0 +1,19 @@
+# Makes VidCat free and creates the VidCat Pro purchases in App Store Connect (scripts/asc_setup.py).
+name: App Store Connect Pro setup
+
+on:
+  workflow_dispatch:
+  push:
+    paths: [scripts/asc_setup.py, .github/workflows/asc-pro-setup.yml]
+
+jobs:
+  setup:
+    runs-on: ubuntu-latest
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install pyjwt cryptography requests pillow
+      - run: python3 scripts/asc_setup.py
