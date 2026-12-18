@@ -1,0 +1,21 @@
+# Prepares VidCat for App Review and, when SUBMIT is 1, submits it (scripts/asc_submit.py).
+name: App Store submit
+
+on:
+  workflow_dispatch:
+  push:
+    paths: [scripts/asc_submit.py, scripts/submit.env, .github/workflows/asc-submit.yml]
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install pyjwt cryptography requests
+      - run: |
+          set -a; . scripts/submit.env; set +a
+          python3 scripts/asc_submit.py
