@@ -61,8 +61,6 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
     private var redoStack by mutableStateOf(listOf<Project>())
     private var idCounter = (initial.tracks.flatMap { t -> t.clips.map { it.id } + t.id }.maxOrNull() ?: 0L) + 1
 
-    val canUndo get() = undoStack.isNotEmpty()
-    val canRedo get() = redoStack.isNotEmpty()
     val durationMs get() = project.durationMs
     val selected: Clip? get() = selectedId?.let { id -> project.find(id)?.second }
     val selectedTrack: Track? get() = selectedId?.let { project.trackOf(it) }
@@ -72,21 +70,32 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
     // region history
 
     fun checkpoint() {
+        if (undoStack.lastOrNull() == project) { redoStack = emptyList(); return }
         undoStack = (undoStack + listOf(project)).takeLast(80)
         redoStack = emptyList()
     }
 
+    // A gesture that ended without changing anything (a long press, a drag back to where it
+    // started) leaves a step identical to the project. Those are skipped, so every press of
+    // Undo or Redo visibly changes something.
+    val canUndo get() = undoStack.any { it != project }
+    val canRedo get() = redoStack.any { it != project }
+
     fun undo() {
-        val prev = undoStack.lastOrNull() ?: return
+        var stack = undoStack
+        while (stack.isNotEmpty() && stack.last() == project) stack = stack.dropLast(1)
+        val prev = stack.lastOrNull() ?: run { undoStack = stack; return }
         redoStack = redoStack + listOf(project)
-        undoStack = undoStack.dropLast(1)
+        undoStack = stack.dropLast(1)
         set(prev)
     }
 
     fun redo() {
-        val next = redoStack.lastOrNull() ?: return
+        var stack = redoStack
+        while (stack.isNotEmpty() && stack.last() == project) stack = stack.dropLast(1)
+        val next = stack.lastOrNull() ?: run { redoStack = stack; return }
         undoStack = undoStack + listOf(project)
-        redoStack = redoStack.dropLast(1)
+        redoStack = stack.dropLast(1)
         set(next)
     }
 
@@ -571,8 +580,8 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
         message = if (up) t("Bir katman öne alındı", "Moved one layer forward") else t("Bir katman geri alındı", "Moved one layer back")
     }
 
-    fun setTransition(clipId: Long, type: TransitionType, durationMs: Long, toAll: Boolean = false) {
-        edit { p ->
+    fun setTransition(clipId: Long, type: TransitionType, durationMs: Long, toAll: Boolean = false, record: Boolean = true) {
+        edit(record) { p ->
             val main = p.mainTrack ?: return@edit p
             p.replaceTrack(main.copy(clips = main.clips.mapIndexed { i, c ->
                 val isLast = i == main.clips.lastIndex
@@ -592,7 +601,7 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
      * sound that starts there fades in, so there's no click or sudden silence.
      */
     fun crossfadeAudioAtCut(clipId: Long, ms: Long) {
-        val cut = project.find(clipId)?.endMs ?: return
+        val cut = project.find(clipId)?.second?.endMs ?: return
         edit { p ->
             p.copy(tracks = p.tracks.map { tr ->
                 if (tr.main) tr else tr.copy(clips = tr.clips.map { c ->

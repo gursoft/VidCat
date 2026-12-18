@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Colorize
 import androidx.compose.material.icons.rounded.DoneAll
@@ -241,7 +243,7 @@ private fun ClipPanel(state: EditorState, clip: Clip, panel: Panel) {
 private fun db(v: Float) = "${if (v > 0) "+" else ""}${v.roundToInt()} dB"
 private fun pct(v: Float) = "${if (v > 0) "+" else ""}${(v * 100).roundToInt()}"
 private fun pct0(v: Float) = "${(v * 100).roundToInt()}%"
-private fun secs(v: Float) = "${(v * 10).roundToInt() / 10f}s"
+internal fun secs(v: Float) = "${(v * 10).roundToInt() / 10f}s"
 
 @Composable
 fun PanelField(value: String, label: String, singleLine: Boolean = true, keyboardType: KeyboardType = KeyboardType.Text, onChange: (String) -> Unit) {
@@ -266,8 +268,17 @@ private fun TransitionPanel(state: EditorState) {
     val clip = state.project.mainTrack?.clips?.firstOrNull { it.id == id } ?: return
     val tr = clip.transition
     var dur by remember(id) { mutableStateOf(tr.durationMs / 1000f) }
+    // The library opens by itself on a cut that has no transition yet.
+    var library by remember(id) { mutableStateOf(tr.type == TransitionType.None) }
+    if (library) TransitionPicker(state, id) { library = false }
     SectionLabel(t("Geçiş efekti", "Transition"))
-    ChoiceRow(TransitionType.entries, tr.type, { it.label }, { type -> state.setTransition(id, type, (dur * 1000).toLong()) }, pro = { it.isPro })
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 4.dp)) {
+        Text(tr.type.label, style = MaterialTheme.typography.titleMedium, color = Palette.TextHi, modifier = Modifier.weight(1f))
+        SmallAction(Icons.Rounded.SwapHoriz, t("Geçişleri aç", "Open transitions"), { library = true })
+        if (tr.type != TransitionType.None) {
+            SmallAction(Icons.Rounded.DeleteOutline, t("Kaldır", "Remove"), { state.setTransition(id, TransitionType.None, (dur * 1000).toLong()) })
+        }
+    }
     LabeledSlider(t("Süre", "Length"), dur, 0.2f..2f, ::secs, onStart = {}, onChange = { dur = it })
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(vertical = 6.dp)) {
         SmallAction(Icons.Rounded.Add, t("Süreyi uygula", "Apply length"), { state.setTransition(id, tr.type, (dur * 1000).toLong()) })
