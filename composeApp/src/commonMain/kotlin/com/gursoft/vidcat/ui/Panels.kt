@@ -162,8 +162,11 @@ private fun ClipPanel(state: EditorState, clip: Clip, panel: Panel) {
         }
         Panel.Filter -> {
             val adj = clip.adjust
+            var library by remember(clip.id) { mutableStateOf(false) }
+            if (library) FilterLibrary(clip, { f -> once { it.copy(adjust = it.adjust.copy(filter = f)) } }) { library = false }
             SectionLabel(t("Filtre", "Filter"))
-            ChoiceRow(FilterPreset.entries, adj.filter, { it.label }, { f -> once { it.copy(adjust = it.adjust.copy(filter = f)) } }, pro = { it.isPro })
+            LibraryRow(adj.filter.label, t("Filtreleri aç", "Open filters"), { library = true },
+                onRemove = if (adj.filter != FilterPreset.None) ({ once { it.copy(adjust = it.adjust.copy(filter = FilterPreset.None)) } }) else null)
             Spacer(Modifier.height(6.dp))
             LabeledSlider(t("Parlaklık", "Brightness"), adj.brightness, -1f..1f, ::pct, begin, { v -> live { it.copy(adjust = it.adjust.copy(brightness = v)) } })
             LabeledSlider(t("Kontrast", "Contrast"), adj.contrast, -1f..1f, ::pct, begin, { v -> live { it.copy(adjust = it.adjust.copy(contrast = v)) } })
@@ -202,11 +205,19 @@ private fun ClipPanel(state: EditorState, clip: Clip, panel: Panel) {
         }
         Panel.Animation -> {
             val a = clip.anim
+            var library by remember(clip.id) { mutableStateOf<Boolean?>(null) }
+            library?.let { entering ->
+                AnimationLibrary(clip, entering, { v ->
+                    once { it.copy(anim = if (entering) it.anim.copy(inType = v) else it.anim.copy(outType = v)) }
+                }) { library = null }
+            }
             SectionLabel(t("Giriş", "In"))
-            ChoiceRow(AnimType.entries.filter { it != AnimType.Typewriter || clip.type == com.gursoft.vidcat.model.ClipType.Text || clip.type == com.gursoft.vidcat.model.ClipType.Ticker }, a.inType, { it.label }, { v -> once { it.copy(anim = it.anim.copy(inType = v)) } })
+            LibraryRow(a.inType.label, t("Animasyonları aç", "Open animations"), { library = true },
+                onRemove = if (a.inType != AnimType.None) ({ once { it.copy(anim = it.anim.copy(inType = AnimType.None)) } }) else null)
             LabeledSlider(t("Süre", "Length"), a.inMs / 1000f, 0.1f..3f, ::secs, begin, { v -> live { it.copy(anim = it.anim.copy(inMs = (v * 1000).toLong())) } })
             SectionLabel(t("Çıkış", "Out"))
-            ChoiceRow(AnimType.entries.filter { it != AnimType.Typewriter }, a.outType, { it.label }, { v -> once { it.copy(anim = it.anim.copy(outType = v)) } })
+            LibraryRow(a.outType.label, t("Animasyonları aç", "Open animations"), { library = false },
+                onRemove = if (a.outType != AnimType.None) ({ once { it.copy(anim = it.anim.copy(outType = AnimType.None)) } }) else null)
             LabeledSlider(t("Süre", "Length"), a.outMs / 1000f, 0.1f..3f, ::secs, begin, { v -> live { it.copy(anim = it.anim.copy(outMs = (v * 1000).toLong())) } })
         }
         Panel.TickerEdit -> {
@@ -432,4 +443,14 @@ private fun TickersPanel(state: EditorState) {
         }
     }
     Spacer(Modifier.height(8.dp))
+}
+
+/** The chosen effect's name, a button that opens its library window and, when one is set, Remove. */
+@Composable
+private fun LibraryRow(current: String, openLabel: String, onOpen: () -> Unit, onRemove: (() -> Unit)?) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 4.dp)) {
+        Text(current, style = MaterialTheme.typography.titleMedium, color = Palette.TextHi, modifier = Modifier.weight(1f))
+        SmallAction(Icons.Rounded.SwapHoriz, openLabel, onOpen)
+        if (onRemove != null) SmallAction(Icons.Rounded.DeleteOutline, t("Kaldır", "Remove"), onRemove)
+    }
 }

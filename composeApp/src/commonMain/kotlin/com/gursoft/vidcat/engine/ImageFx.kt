@@ -90,6 +90,14 @@ object Looks {
         FilterPreset.Fade -> Base(b = 0.08f, c = -0.28f, s = -0.2f)
         FilterPreset.Mono -> Base(s = -1f)
         FilterPreset.Noir -> Base(c = 0.4f, s = -1f, b = -0.04f)
+        FilterPreset.Golden -> Base(b = 0.03f, s = 0.2f, w = 0.5f)
+        FilterPreset.TealOrange -> Base(c = 0.15f, s = 0.12f, w = 0.18f, tint = -0.1f)
+        FilterPreset.Pastel -> Base(b = 0.08f, c = -0.2f, s = -0.15f, tint = 0.04f)
+        FilterPreset.Drama -> Base(b = -0.05f, c = 0.45f, s = 0.1f)
+        FilterPreset.Sepia -> Base(b = 0.02f, s = -0.8f, w = 0.45f)
+        FilterPreset.Bright -> Base(b = 0.1f, c = 0.05f, s = 0.1f)
+        FilterPreset.Moody -> Base(b = -0.08f, c = 0.1f, s = -0.35f, w = -0.1f)
+        FilterPreset.Night -> Base(b = -0.1f, s = -0.2f, w = -0.5f)
     }
 
     fun colorFilter(a: ColorAdjust): ColorFilter? {

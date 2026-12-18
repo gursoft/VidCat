@@ -909,6 +909,12 @@ class Compositor(
             AnimType.SlideLeft -> fx.copy(dx = fx.dx + (1 - e) * size.width * 0.5f * (if (entering) 1 else -1), alpha = fx.alpha * min(1f, p * 2f))
             AnimType.Zoom -> fx.copy(scale = fx.scale * (0.2f + 0.8f * e), alpha = fx.alpha * p)
             AnimType.Typewriter -> fx.copy(reveal = min(fx.reveal, p))
+            AnimType.SlideDown -> fx.copy(dy = fx.dy - (1 - e) * size.height * 0.12f * (if (entering) 1 else -1), alpha = fx.alpha * p)
+            AnimType.SlideRight -> fx.copy(dx = fx.dx - (1 - e) * size.width * 0.5f * (if (entering) 1 else -1), alpha = fx.alpha * min(1f, p * 2f))
+            AnimType.Spin -> fx.copy(rotation = fx.rotation + (1 - e) * 300f * (if (entering) -1 else 1), scale = fx.scale * (0.3f + 0.7f * e), alpha = fx.alpha * p)
+            AnimType.Shrink -> fx.copy(scale = fx.scale * (1f + (1 - e) * 1.6f), alpha = fx.alpha * p)
+            AnimType.Bounce -> fx.copy(dy = fx.dy - (1f - bounceOut(p)) * size.height * 0.35f, alpha = fx.alpha * min(1f, p * 4f))
+            AnimType.Wiggle -> fx.copy(rotation = fx.rotation + sin(p * 26f) * (1 - p) * 14f, scale = fx.scale * (0.85f + 0.15f * e), alpha = fx.alpha * min(1f, p * 3f))
         }
     }
 
@@ -916,6 +922,18 @@ class Compositor(
 }
 
 internal fun ease(p: Float): Float = 1f - (1f - p) * (1f - p) * (1f - p)
+
+/** Falls and bounces to rest, like a dropped ball. */
+private fun bounceOut(p: Float): Float {
+    val n = 7.5625f
+    val d = 2.75f
+    return when {
+        p < 1f / d -> n * p * p
+        p < 2f / d -> (p - 1.5f / d).let { n * it * it + 0.75f }
+        p < 2.5f / d -> (p - 2.25f / d).let { n * it * it + 0.9375f }
+        else -> (p - 2.625f / d).let { n * it * it + 0.984375f }
+    }
+}
 
 private fun backOut(p: Float): Float {
     val c1 = 1.70158f

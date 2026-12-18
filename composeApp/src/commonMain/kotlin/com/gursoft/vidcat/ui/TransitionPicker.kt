@@ -120,7 +120,7 @@ private fun TransitionType.description(): String = when (this) {
 }
 
 /** Two sample scenes the previews play between: a warm sunset and a cool night sea. */
-private fun sampleScene(warm: Boolean): ImageBitmap {
+internal fun sampleScene(warm: Boolean): ImageBitmap {
     val w = 320f
     val h = 180f
     val img = ImageBitmap(w.toInt(), h.toInt())
@@ -147,7 +147,7 @@ private fun sampleScene(warm: Boolean): ImageBitmap {
     return img
 }
 
-private class SampleFrames(private val a: ImageBitmap, private val b: ImageBitmap) : FrameSource {
+internal class SampleFrames(private val a: ImageBitmap, private val b: ImageBitmap) : FrameSource {
     override fun video(path: String, srcMs: Long, maxSide: Int, chroma: ChromaKey?, exact: Boolean): ImageBitmap? = null
     override fun image(path: String, maxSide: Int, chroma: ChromaKey?): ImageBitmap = if (path == "sample:a") a else b
 }

@@ -82,11 +82,19 @@ enum class FilterPreset(private val tr: String, private val en: String) {
     Vintage("Vintage", "Vintage"),
     Fade("Soluk", "Faded"),
     Mono("Siyah beyaz", "Mono"),
-    Noir("Noir", "Noir");
+    Noir("Noir", "Noir"),
+    Golden("Altın saat", "Golden hour"),
+    TealOrange("Turuncu-mavi", "Teal & orange"),
+    Pastel("Pastel", "Pastel"),
+    Drama("Dram", "Drama"),
+    Sepia("Sepya", "Sepia"),
+    Bright("Aydınlık", "Bright"),
+    Moody("Kasvetli", "Moody"),
+    Night("Gece", "Night");
 
     val label get() = t(tr, en)
-    /** Only Pro members can pick it. */
-    val isPro get() = this in setOf(Vintage, Fade, Mono, Noir)
+    /** The first four are free; the rest need Pro. */
+    val isPro get() = ordinal > Cool.ordinal
 }
 
 @Serializable
@@ -148,9 +156,17 @@ enum class AnimType(private val tr: String, private val en: String) {
     SlideUp("Aşağıdan", "From below"),
     SlideLeft("Sağdan", "From right"),
     Zoom("Büyü", "Zoom"),
-    Typewriter("Daktilo", "Typewriter");
+    Typewriter("Daktilo", "Typewriter"),
+    SlideDown("Yukarıdan", "From above"),
+    SlideRight("Soldan", "From left"),
+    Spin("Dönerek", "Spin"),
+    Shrink("Küçülerek", "Shrink"),
+    Bounce("Sekerek", "Bounce"),
+    Wiggle("Sallanarak", "Wiggle");
 
     val label get() = t(tr, en)
+    /** The original six are free; the newer ones need Pro. */
+    val isPro get() = ordinal > Typewriter.ordinal
 }
 
 @Serializable

@@ -82,7 +82,8 @@ private val perks = listOf(
     Perk("🎬", "2K ve 4K, 60 fps dışa aktarma", "2K and 4K, 60 fps export"),
     Perk("💎", "En yüksek kalite", "Highest quality"),
     Perk("🎙️", "Ses efektleri: robot, radyo, yankı, salon", "Voice effects: robot, radio, echo, hall"),
-    Perk("🎨", "Premium filtreler", "Premium filters"),
+    Perk("🎨", "12 premium filtre", "12 premium filters"),
+    Perk("💫", "6 Pro animasyon", "6 Pro animations"),
     Perk("⏪", "Ters oynatma", "Play in reverse"),
 )
 
