@@ -175,22 +175,32 @@ fun Timeline(state: EditorState, frames: FrameProvider, audio: AudioCache, modif
                 val row = l.rowAt(pos.y)
                 val hit = row?.let { r -> r.track.clips.lastOrNull { val t = l.time(pos.x, now); t >= it.startMs && t < it.endMs } }
 
-                // Classify: tap, long press or drag
+                // Classify: tap, long press or drag. A finger resting on a clip wobbles a little, so it
+                // may move a bit more than the usual slop and still count as a long press.
                 var gesture: Gesture? = null
+                var multiTouch = false
+                val holdSlop = if (hit != null) viewConfiguration.touchSlop * 2.5f else viewConfiguration.touchSlop
                 val timedOut = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
                     while (gesture == null) {
                         val ev = awaitPointerEvent()
                         val ch = ev.changes.firstOrNull { it.id == down.id }
                         gesture = when {
-                            ev.changes.count { it.pressed } > 1 -> Gesture.Pan
+                            ev.changes.count { it.pressed } > 1 -> { multiTouch = true; Gesture.Pan }
                             ch == null || !ch.pressed -> Gesture.Tap
-                            (ch.position - pos).getDistance() > viewConfiguration.touchSlop -> Gesture.Pan
+                            (ch.position - pos).getDistance() > holdSlop -> Gesture.Pan
                             else -> null
                         }
                     }
                     true
                 } == null
-                val kind = gesture ?: if (timedOut && hit != null) Gesture.Long else Gesture.Pan
+                // A clip that is already selected moves with a plain drag, no long press needed.
+                val dragsSelected = gesture == Gesture.Pan && !multiTouch && hit != null && hit.id == state.selectedId
+                val kind = when {
+                    dragsSelected -> Gesture.Long
+                    gesture != null -> gesture!!
+                    timedOut && hit != null -> Gesture.Long
+                    else -> Gesture.Pan
+                }
 
                 when (kind) {
                     Gesture.Tap -> {
@@ -229,8 +239,10 @@ fun Timeline(state: EditorState, frames: FrameProvider, audio: AudioCache, modif
                             val ev = awaitPointerEvent()
                             val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                             if (!ch.pressed) { lastY = ch.position.y; break }
-                            totalX += ch.positionChange().x
-                            dragDy += ch.positionChange().y
+                            // Measured from where the finger went down, so movement made before the
+                            // gesture was recognised as a move still counts.
+                            totalX = ch.position.x - pos.x
+                            dragDy = ch.position.y - pos.y
                             lastY = ch.position.y
                             ch.consume()
                             if (track.main) {

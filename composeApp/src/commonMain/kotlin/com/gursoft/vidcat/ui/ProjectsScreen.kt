@@ -86,12 +86,15 @@ fun ProjectsScreen(
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.padding(bottom = 4.dp)) {
-                Text(
-                    androidx.compose.ui.text.buildAnnotatedString {
-                        withStyle(androidx.compose.ui.text.SpanStyle(color = Palette.TextHi)) { append("Vid") }
-                        withStyle(androidx.compose.ui.text.SpanStyle(color = Palette.Safelight)) { append("Cat") }
-                    },
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Black),
+                // The logo's lettering is dark, so it sits on a white plate like the app icon.
+                androidx.compose.foundation.Image(
+                    painter = org.jetbrains.compose.resources.painterResource(com.gursoft.vidcat.res.Res.drawable.logo),
+                    contentDescription = "VidCat",
+                    modifier = Modifier
+                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                        .background(androidx.compose.ui.graphics.Color.White)
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .height(44.dp),
                 )
                 Spacer(Modifier.height(18.dp))
                 Text(t("Projeler", "Projects"), style = MaterialTheme.typography.displaySmall, color = Palette.TextHi)

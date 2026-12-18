@@ -42,11 +42,16 @@ kotlin {
             implementation(compose.material3)
             implementation(compose.ui)
             implementation(compose.materialIconsExtended)
+            implementation(compose.components.resources)
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.kotlinx.datetime)
         }
     }
+}
+
+compose.resources {
+    packageOfResClass = "com.gursoft.vidcat.res"
 }
 
 android {
