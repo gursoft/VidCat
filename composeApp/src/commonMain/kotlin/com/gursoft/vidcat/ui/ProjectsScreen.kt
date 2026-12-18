@@ -45,6 +45,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import com.gursoft.vidcat.res.Res
+import com.gursoft.vidcat.res.logo
+import org.jetbrains.compose.resources.painterResource
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
@@ -88,7 +91,7 @@ fun ProjectsScreen(
             Column(Modifier.padding(bottom = 4.dp)) {
                 // The logo's lettering is dark, so it sits on a white plate like the app icon.
                 androidx.compose.foundation.Image(
-                    painter = org.jetbrains.compose.resources.painterResource(com.gursoft.vidcat.res.Res.drawable.logo),
+                    painter = painterResource(Res.drawable.logo),
                     contentDescription = "VidCat",
                     modifier = Modifier
                         .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
