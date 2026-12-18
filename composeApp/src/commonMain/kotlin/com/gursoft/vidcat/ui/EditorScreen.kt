@@ -261,13 +261,15 @@ private fun TopBar(state: EditorState, onBack: () -> Unit, onRename: () -> Unit,
 
 @Composable
 private fun Transport(state: EditorState) {
+    // Light on the dark background; disabled ones stay visible but clearly dimmer.
+    val bright = IconButtonDefaults.iconButtonColors(contentColor = Palette.TextHi, disabledContentColor = Palette.TextLo.copy(alpha = 0.45f))
     Box(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp)) {
         Row(Modifier.align(Alignment.CenterStart)) {
-            IconButton(onClick = state::undo, enabled = state.canUndo) { Icon(Icons.AutoMirrored.Rounded.Undo, t("Geri al", "Undo")) }
-            IconButton(onClick = state::redo, enabled = state.canRedo) { Icon(Icons.AutoMirrored.Rounded.Redo, t("Yinele", "Redo")) }
+            IconButton(onClick = state::undo, enabled = state.canUndo, colors = bright) { Icon(Icons.AutoMirrored.Rounded.Undo, t("Geri al", "Undo"), Modifier.size(26.dp)) }
+            IconButton(onClick = state::redo, enabled = state.canRedo, colors = bright) { Icon(Icons.AutoMirrored.Rounded.Redo, t("Yinele", "Redo"), Modifier.size(26.dp)) }
         }
         Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { state.stepFrame(-1) }) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, t("Önceki kare", "Previous frame")) }
+            IconButton(onClick = { state.stepFrame(-1) }, colors = bright) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowLeft, t("Önceki kare", "Previous frame"), Modifier.size(30.dp)) }
             IconButton(
                 onClick = state::togglePlay,
                 modifier = Modifier.size(46.dp),
@@ -275,7 +277,7 @@ private fun Transport(state: EditorState) {
             ) {
                 Icon(if (state.playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (state.playing) t("Duraklat", "Pause") else t("Oynat", "Play"), Modifier.size(28.dp))
             }
-            IconButton(onClick = { state.stepFrame(1) }) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, t("Sonraki kare", "Next frame")) }
+            IconButton(onClick = { state.stepFrame(1) }, colors = bright) { Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, t("Sonraki kare", "Next frame"), Modifier.size(30.dp)) }
         }
         Column(Modifier.align(Alignment.CenterEnd).padding(end = 6.dp), horizontalAlignment = Alignment.End) {
             Text(
@@ -287,10 +289,10 @@ private fun Transport(state: EditorState) {
             )
             Row {
                 IconButton(onClick = { state.zoomDpPerSec = (state.zoomDpPerSec / 1.5f).coerceAtLeast(6f) }, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Rounded.ZoomOut, t("Uzaklaştır", "Zoom out"), tint = Palette.TextLo, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.ZoomOut, t("Uzaklaştır", "Zoom out"), tint = Palette.TextHi, modifier = Modifier.size(20.dp))
                 }
                 IconButton(onClick = { state.zoomDpPerSec = (state.zoomDpPerSec * 1.5f).coerceAtMost(800f) }, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Rounded.ZoomIn, t("Yakınlaştır", "Zoom in"), tint = Palette.TextLo, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Rounded.ZoomIn, t("Yakınlaştır", "Zoom in"), tint = Palette.TextHi, modifier = Modifier.size(20.dp))
                 }
             }
         }
@@ -331,7 +333,7 @@ private fun ToolArea(state: EditorState, landscape: Boolean, onPick: (AddTarget)
                 }
                 clip == null -> {
                     ToolButton(Icons.Rounded.VideoLibrary, t("Medya", "Media"), { onPick(AddTarget.Main) })
-                    ToolButton(Icons.Rounded.Layers, t("Katman", "Layer"), { onPick(AddTarget.Layer) })
+                    ToolButton(Icons.Rounded.Layers, t("Katman ekle", "Add layer"), { onPick(AddTarget.Layer) })
                     ToolButton(Icons.Rounded.MusicNote, t("Müzik", "Music"), { onPick(AddTarget.Audio) }, tint = Palette.AudioLane)
                     ToolButton(Icons.Rounded.TextFields, t("Metin", "Text"), { state.addText(); state.panel = Panel.EditText }, tint = Palette.TextLane)
                     ToolButton(Icons.Rounded.EmojiEmotions, t("Çıkartma", "Sticker"), { toggle(Panel.Stickers) }, tint = Palette.StickerLane, active = panel == Panel.Stickers)
@@ -384,6 +386,12 @@ private fun ClipTools(state: EditorState, clip: Clip, toggle: (Panel) -> Unit) {
     }
     if (clip.isVisual) {
         ToolButton(Icons.Rounded.OpenWith, t("Dönüştür", "Transform"), { toggle(Panel.Transform) }, active = panel == Panel.Transform)
+    }
+    if (main && isMedia) {
+        ToolButton(Icons.Rounded.Layers, t("Katmana taşı", "To a layer"), state::moveMainToLayer)
+    }
+    if (overlayVisual && isMedia) {
+        ToolButton(Icons.Rounded.VideoLibrary, t("Ana videoya al", "To main video"), state::moveLayerToMain)
     }
     if (overlayVisual) {
         ToolButton(Icons.Rounded.Animation, t("Animasyon", "Animation"), { toggle(Panel.Animation) }, active = panel == Panel.Animation)

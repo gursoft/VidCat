@@ -76,6 +76,7 @@ private data class Perk(val emoji: String, val tr: String, val en: String)
 private val perks = listOf(
     Perk("💧", "Filigransız dışa aktarma", "Export without watermark"),
     Perk("📁", "Sınırsız proje", "Unlimited projects"),
+    Perk("🎞️", "Sınırsız video katmanı", "Unlimited video layers"),
     Perk("✨", "37 Pro geçiş efekti", "37 Pro transitions"),
     Perk("🟩", "Yeşil ekran", "Green screen"),
     Perk("🎬", "2K ve 4K, 60 fps dışa aktarma", "2K and 4K, 60 fps export"),

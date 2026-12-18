@@ -110,7 +110,19 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
     /** Applies an edit. [record] = false is used for live gesture updates after a [checkpoint]. */
     fun edit(record: Boolean = true, change: (Project) -> Project) {
         if (record) checkpoint()
-        project = normalize(change(project))
+        val next = normalize(change(project))
+        // Free version: the main video plus one more video layer. A change that would add a
+        // third is turned back and the Pro offer shown.
+        val layers = next.videoLayers()
+        if (!com.gursoft.vidcat.Pro.isPro && layers > com.gursoft.vidcat.Pro.FREE_VIDEO_LAYERS && layers > project.videoLayers()) {
+            message = t(
+                "Ücretsiz sürümde en fazla ${com.gursoft.vidcat.Pro.FREE_VIDEO_LAYERS} video katmanı olur. Sınırsız katman için Pro'ya geç.",
+                "The free version has up to ${com.gursoft.vidcat.Pro.FREE_VIDEO_LAYERS} video layers. Go Pro for unlimited layers.",
+            )
+            com.gursoft.vidcat.Pro.openPaywall()
+            return
+        }
+        project = next
         timeMs = timeMs.coerceIn(0, max(0, durationMs))
         onChange(project)
     }
@@ -633,6 +645,55 @@ class EditorState(initial: Project, private val onChange: (Project) -> Unit) {
 
     private fun Project.mapClip(id: Long, f: (Clip) -> Clip) =
         mapTracks { tr -> if (tr.clips.none { it.id == id }) tr else tr.copy(clips = tr.clips.map { if (it.id == id) f(it) else it }) }
+
+    /** Video layers: the main video plus every other layer holding a video or picture. */
+    private fun Project.videoLayers() = tracks.count { tr ->
+        tr.kind == TrackKind.Visual && (tr.main || tr.clips.any { it.type == ClipType.Video || it.type == ClipType.Image })
+    }
+
+    /** Lifts the selected main-video clip onto a layer above, keeping its place in time. */
+    fun moveMainToLayer() {
+        val c = selected ?: return
+        val main = project.mainTrack ?: return
+        if (main.clips.none { it.id == c.id }) return
+        checkpoint()
+        val lifted = c.copy(
+            transition = Transition(),
+            transform = Transform(x = 0.5f, y = 0.5f, scale = 1f),
+        )
+        edit(record = false) { p ->
+            p.replaceTrack(main.copy(clips = main.clips.filter { it.id != c.id })).placeOverlay(lifted)
+        }
+        if (project.find(c.id)?.let { project.tracks[it.first].main } == false) {
+            select(c.id)
+            message = t("Klip bir üst katmana taşındı", "Clip moved to a layer above")
+        }
+    }
+
+    /** Puts the selected layer clip back into the main video, where its start time falls. */
+    fun moveLayerToMain() {
+        val c = selected ?: return
+        val main = project.mainTrack ?: return
+        if (main.clips.any { it.id == c.id }) return
+        checkpoint()
+        edit(record = false) { p ->
+            val without = p.mapTracks { tr -> tr.copy(clips = tr.clips.filter { it.id != c.id }) }
+            val m = without.mainTrack ?: return@edit p
+            var cursor = 0L
+            var index = m.clips.size
+            for ((i, o) in m.clips.withIndex()) {
+                if (c.startMs < cursor + o.durationMs / 2) { index = i; break }
+                cursor += o.durationMs
+            }
+            val newMain = m.copy(clips = m.clips.toMutableList().apply { add(index, c.copy(transform = Transform())) })
+            without.replaceTrack(newMain).let { q ->
+                // A layer left empty goes away.
+                q.copy(tracks = q.tracks.filter { it.main || it.kind != TrackKind.Visual || it.clips.isNotEmpty() })
+            }
+        }
+        select(c.id)
+        message = t("Klip ana videoya alındı", "Clip moved into the main video")
+    }
 
     private fun Project.replaceTrack(track: Track) = mapTracks { if (it.id == track.id) track else it }
 

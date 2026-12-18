@@ -47,6 +47,9 @@ object Pro {
 
     fun canAddProject(count: Int) = isPro || count < FREE_PROJECT_LIMIT
 
+    /** Video layers a free user can have, the main video included. */
+    const val FREE_VIDEO_LAYERS = 2
+
     var isPro by mutableStateOf(false)
         private set
     var paywallOpen by mutableStateOf(false)
