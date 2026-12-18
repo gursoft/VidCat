@@ -85,6 +85,8 @@ enum class FilterPreset(private val tr: String, private val en: String) {
     Noir("Noir", "Noir");
 
     val label get() = t(tr, en)
+    /** Only Pro members can pick it. */
+    val isPro get() = this in setOf(Vintage, Fade, Mono, Noir)
 }
 
 @Serializable
@@ -131,6 +133,8 @@ enum class VoiceEffect(private val tr: String, private val en: String) {
     Hall("Salon", "Hall");
 
     val label get() = t(tr, en)
+    /** Only Pro members can pick it. */
+    val isPro get() = this in setOf(Robot, Radio, Echo, Hall)
 }
 
 @Serializable

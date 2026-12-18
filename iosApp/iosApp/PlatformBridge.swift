@@ -4,6 +4,7 @@ import CoreImage
 import Photos
 import PhotosUI
 import UniformTypeIdentifiers
+import StoreKit
 import ComposeApp
 
 /// iOS side of the editor: photo/audio pickers, AVFoundation decode and encode, Photos export.
@@ -624,6 +625,102 @@ final class PlatformBridge: NSObject, IosBridge, PHPickerViewControllerDelegate,
     func listFiles(dir: String) -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: dir)) ?? [] }
 
     func deleteFile(path: String) { try? FileManager.default.removeItem(atPath: path) }
+
+    // MARK: - Store (StoreKit 2)
+
+    private var storeListener: IosStoreListener?
+    private var storeIds: Set<String> = []
+    private var storeProducts: [String: Product] = [:]
+    private var storeUpdates: Task<Void, Never>?
+
+    private func onMain(_ block: @escaping () -> Void) { DispatchQueue.main.async(execute: block) }
+
+    func storeStart(productIds: [String], listener: IosStoreListener) {
+        storeListener = listener
+        storeIds = Set(productIds)
+        storeUpdates?.cancel()
+        // Purchases made elsewhere (another device, Ask to Buy, renewals, refunds) arrive here.
+        storeUpdates = Task.detached { [weak self] in
+            for await result in Transaction.updates {
+                if case .verified(let transaction) = result { await transaction.finish() }
+                await self?.refreshEntitlement()
+            }
+        }
+        Task {
+            await self.loadProducts()
+            await self.refreshEntitlement()
+        }
+    }
+
+    private func loadProducts() async {
+        guard let products = try? await Product.products(for: Array(storeIds)) else { return }
+        var ids: [String] = []
+        var prices: [String] = []
+        for p in products {
+            storeProducts[p.id] = p
+            ids.append(p.id)
+            prices.append(p.displayPrice)
+        }
+        onMain { self.storeListener?.onProducts(ids: ids, prices: prices) }
+    }
+
+    @discardableResult
+    private func refreshEntitlement() async -> Bool {
+        var pro = false
+        for await result in Transaction.currentEntitlements {
+            if case .verified(let t) = result, storeIds.contains(t.productID), t.revocationDate == nil {
+                if let exp = t.expirationDate, exp < Date() { continue }
+                pro = true
+            }
+        }
+        let value = pro
+        onMain { self.storeListener?.onEntitlement(pro: value) }
+        return pro
+    }
+
+    private func finish(_ outcome: String) {
+        onMain { self.storeListener?.onFinished(outcome: outcome) }
+    }
+
+    func storeBuy(productId: String) {
+        Task {
+            var product = storeProducts[productId]
+            if product == nil {
+                product = try? await Product.products(for: [productId]).first
+            }
+            guard let p = product else { finish("unavailable"); return }
+            do {
+                switch try await p.purchase() {
+                case .success(let verification):
+                    if case .verified(let transaction) = verification {
+                        await transaction.finish()
+                        await refreshEntitlement()
+                        finish("purchased")
+                    } else {
+                        finish("unavailable")
+                    }
+                case .userCancelled:
+                    finish("cancelled")
+                case .pending:
+                    finish("pending")
+                @unknown default:
+                    finish("cancelled")
+                }
+            } catch {
+                finish(error.localizedDescription)
+            }
+        }
+    }
+
+    func storeRestore() {
+        Task {
+            do { try await AppStore.sync() } catch {
+                // Cancelling the Apple ID sign-in lands here; still report what this device knows.
+            }
+            let pro = await refreshEntitlement()
+            finish(pro ? "restored" : "nothing")
+        }
+    }
 
     // MARK: - Preview audio
 

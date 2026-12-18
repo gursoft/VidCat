@@ -47,6 +47,12 @@ import com.gursoft.vidcat.model.displayName
 import com.gursoft.vidcat.model.formatShort
 import com.gursoft.vidcat.platform.Platform
 import com.gursoft.vidcat.t
+import com.gursoft.vidcat.Pro
+import com.gursoft.vidcat.res.Res
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.LaunchedEffect
+import org.jetbrains.compose.resources.ExperimentalResourceApi
+import org.jetbrains.compose.resources.decodeToImageBitmap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -58,7 +64,7 @@ private sealed interface Phase {
     data class Done(val result: ExportResult) : Phase
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalResourceApi::class)
 @Composable
 fun ExportSheet(project: Project, platform: Platform, audio: AudioCache, onDismiss: () -> Unit) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -66,7 +72,12 @@ fun ExportSheet(project: Project, platform: Platform, audio: AudioCache, onDismi
     val resolver = LocalFontFamilyResolver.current
     val exporter = remember { Exporter(platform, audio, resolver) }
     var shortSide by remember { mutableStateOf(1080) }
-    var fps by remember { mutableStateOf(project.fps) }
+    var fps by remember { mutableStateOf(if (!Pro.isPro && project.fps > 30) 30 else project.fps) }
+    // Free exports carry a small VidCat mark.
+    var watermark by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    LaunchedEffect(Unit) {
+        watermark = runCatching { Res.readBytes("drawable/watermark.png").decodeToImageBitmap() }.getOrNull()
+    }
     var quality by remember { mutableStateOf(ExportSettings.Quality.Medium) }
     var phase by remember { mutableStateOf<Phase>(Phase.Settings) }
     var progress by remember { mutableFloatStateOf(0f) }
@@ -95,9 +106,9 @@ fun ExportSheet(project: Project, platform: Platform, audio: AudioCache, onDismi
                         style = MaterialTheme.typography.bodyMedium, color = Palette.TextLo,
                     )
                     SectionLabel(t("Çözünürlük", "Resolution"))
-                    ChoiceRow(listOf(480, 720, 1080, 1440, 2160), shortSide, { if (it == 2160) "4K" else if (it == 1440) "2K" else "${it}p" }, { shortSide = it })
+                    ChoiceRow(listOf(480, 720, 1080, 1440, 2160), shortSide, { if (it == 2160) "4K" else if (it == 1440) "2K" else "${it}p" }, { shortSide = it }, pro = { it > 1080 })
                     SectionLabel(t("Kare hızı", "Frame rate"))
-                    ChoiceRow(listOf(24, 25, 30, 50, 60), fps, { "$it fps" }, { fps = it })
+                    ChoiceRow(listOf(24, 25, 30, 50, 60), fps, { "$it fps" }, { fps = it }, pro = { it > 30 })
                     SectionLabel(t("Kalite", "Quality"))
                     ChoiceRow(ExportSettings.Quality.entries, quality, {
                         when (it) {
@@ -105,7 +116,14 @@ fun ExportSheet(project: Project, platform: Platform, audio: AudioCache, onDismi
                             ExportSettings.Quality.Medium -> t("Dengeli", "Balanced")
                             ExportSettings.Quality.High -> t("Yüksek", "High")
                         }
-                    }, { quality = it })
+                    }, { quality = it }, pro = { it == ExportSettings.Quality.High })
+                    if (!Pro.isPro) {
+                        Text(
+                            t("Ücretsiz sürümde videonun sağ alt köşesine küçük bir VidCat logosu eklenir. Pro ile logosuz aktar.", "Free exports get a small VidCat logo in the bottom-right corner. Go Pro to export without it."),
+                            style = MaterialTheme.typography.bodySmall, color = Palette.TextLo,
+                            modifier = Modifier.padding(top = 14.dp).clickable { Pro.openPaywall() },
+                        )
+                    }
                     Spacer(Modifier.height(24.dp))
                     Button(
                         onClick = {
@@ -113,7 +131,7 @@ fun ExportSheet(project: Project, platform: Platform, audio: AudioCache, onDismi
                             progress = 0f
                             job = scope.launch {
                                 val result = try {
-                                    exporter.export(project, settings) { p -> scope.launch { progress = p } }
+                                    exporter.export(project, settings, watermark.takeIf { !Pro.isPro }) { p -> scope.launch { progress = p } }
                                 } catch (e: CancellationException) {
                                     throw e
                                 } catch (e: Throwable) {

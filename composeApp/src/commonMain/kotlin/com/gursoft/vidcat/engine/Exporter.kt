@@ -50,7 +50,8 @@ class Exporter(
     private val audioCache: AudioCache,
     private val fontFamilyResolver: FontFamily.Resolver,
 ) {
-    suspend fun export(project: Project, settings: ExportSettings, onProgress: (Float) -> Unit): ExportResult = withContext(Dispatchers.Default) {
+    /** [watermark], when given, is drawn small and translucent in the bottom-right corner (free version). */
+    suspend fun export(project: Project, settings: ExportSettings, watermark: ImageBitmap? = null, onProgress: (Float) -> Unit): ExportResult = withContext(Dispatchers.Default) {
         val (w, h) = settings.size(project)
         val fps = settings.fps
         val total = (project.durationMs * fps / 1000).toInt().coerceAtLeast(1)
@@ -82,7 +83,10 @@ class Exporter(
                 val t = i * 1000L / fps
                 var attempts = 0
                 do {
-                    drawScope.draw(density, LayoutDirection.Ltr, canvas, size) { compositor.draw(this, project, t) }
+                    drawScope.draw(density, LayoutDirection.Ltr, canvas, size) {
+                        compositor.draw(this, project, t)
+                        if (watermark != null) drawWatermark(watermark)
+                    }
                     if (!frames.hasMissing) break
                     frames.loadMissing()
                     attempts++
@@ -102,4 +106,21 @@ class Exporter(
         onProgress(1f)
         if (saved) ExportResult.Saved else ExportResult.SavedNotInGallery(out)
     }
+}
+
+/** The free version's mark: about a fifth of the frame wide, in the bottom-right corner. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawWatermark(mark: ImageBitmap) {
+    val short = min(size.width, size.height)
+    val w = max(short * 0.26f, 60f)
+    val h = w * mark.height / mark.width
+    val margin = short * 0.035f
+    val x = size.width - w - margin
+    val y = size.height - h - margin
+    drawImage(
+        mark,
+        dstOffset = androidx.compose.ui.unit.IntOffset(x.roundToInt(), y.roundToInt()),
+        dstSize = androidx.compose.ui.unit.IntSize(w.roundToInt(), h.roundToInt()),
+        alpha = 0.6f,
+        filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+    )
 }

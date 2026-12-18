@@ -19,7 +19,11 @@ import com.gursoft.vidcat.engine.ProjectStore
 import com.gursoft.vidcat.model.FormatPreset
 import com.gursoft.vidcat.model.Project
 import com.gursoft.vidcat.platform.Platform
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import com.gursoft.vidcat.ui.EditorScreen
+import com.gursoft.vidcat.ui.Paywall
 import com.gursoft.vidcat.ui.ProjectsScreen
 import com.gursoft.vidcat.ui.VidCatTheme
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +38,11 @@ import kotlinx.datetime.Clock
  */
 @Composable
 fun App(platform: Platform, backHandler: @Composable (enabled: Boolean, onBack: () -> Unit) -> Unit = { _, _ -> }) {
-    remember { I18n.turkish = platform.languageCode.lowercase().startsWith("tr"); 0 }
+    remember {
+        I18n.turkish = platform.languageCode.lowercase().startsWith("tr")
+        Pro.start(platform)
+        0
+    }
 
     VidCatTheme {
         val scope = rememberCoroutineScope()
@@ -67,7 +75,9 @@ fun App(platform: Platform, backHandler: @Composable (enabled: Boolean, onBack: 
         }
 
         backHandler(editor != null) { closeEditor() }
+        backHandler(Pro.paywallOpen) { if (!Pro.busy) Pro.paywallOpen = false }
 
+        Box(Modifier.fillMaxSize()) {
         AnimatedContent(
             targetState = editor,
             transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
@@ -102,6 +112,8 @@ fun App(platform: Platform, backHandler: @Composable (enabled: Boolean, onBack: 
             } else {
                 EditorScreen(current, platform, frames, audio, onBack = ::closeEditor)
             }
+        }
+        if (Pro.paywallOpen) Paywall(platform)
         }
     }
 }

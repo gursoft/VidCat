@@ -119,7 +119,10 @@ private fun ClipPanel(state: EditorState, clip: Clip, panel: Panel) {
         Panel.Speed -> {
             SectionLabel(t("Hız", "Speed"))
             ChoiceRow(listOf(0.25f, 0.5f, 0.75f, 1f, 1.5f, 2f, 3f, 4f), clip.speed, ::speedText, state::setSpeed)
-            SwitchRow(t("Ters oynat", "Play in reverse"), clip.reversed) { state.toggleReverse() }
+            SwitchRow(t("Ters oynat", "Play in reverse") + if (com.gursoft.vidcat.Pro.isPro) "" else " 👑", clip.reversed) {
+                // Turning reverse off stays free, so a project made earlier can always be undone.
+                if (clip.reversed) state.toggleReverse() else com.gursoft.vidcat.Pro.gate { state.toggleReverse() }
+            }
             Text(
                 t("Süre: ${formatSeconds(clip.durationMs)}", "Length: ${formatSeconds(clip.durationMs)}"),
                 style = MaterialTheme.typography.bodySmall, color = Palette.TextLo,
@@ -151,13 +154,13 @@ private fun ClipPanel(state: EditorState, clip: Clip, panel: Panel) {
             LabeledSlider(t("Orta", "Mid"), a.midDb, -12f..12f, ::db, begin, { v -> live { it.copy(audio = it.audio.copy(midDb = v.roundToInt().toFloat())) } }, Palette.AudioLane)
             LabeledSlider(t("Tiz", "Treble"), a.trebleDb, -12f..12f, ::db, begin, { v -> live { it.copy(audio = it.audio.copy(trebleDb = v.roundToInt().toFloat())) } }, Palette.AudioLane)
             SectionLabel(t("Ses efekti", "Voice effect"))
-            ChoiceRow(VoiceEffect.entries, a.voice, { it.label }, { v -> once { it.copy(audio = it.audio.copy(voice = v)) } })
+            ChoiceRow(VoiceEffect.entries, a.voice, { it.label }, { v -> once { it.copy(audio = it.audio.copy(voice = v)) } }, pro = { it.isPro })
             Spacer(Modifier.height(8.dp))
         }
         Panel.Filter -> {
             val adj = clip.adjust
             SectionLabel(t("Filtre", "Filter"))
-            ChoiceRow(FilterPreset.entries, adj.filter, { it.label }, { f -> once { it.copy(adjust = it.adjust.copy(filter = f)) } })
+            ChoiceRow(FilterPreset.entries, adj.filter, { it.label }, { f -> once { it.copy(adjust = it.adjust.copy(filter = f)) } }, pro = { it.isPro })
             Spacer(Modifier.height(6.dp))
             LabeledSlider(t("Parlaklık", "Brightness"), adj.brightness, -1f..1f, ::pct, begin, { v -> live { it.copy(adjust = it.adjust.copy(brightness = v)) } })
             LabeledSlider(t("Kontrast", "Contrast"), adj.contrast, -1f..1f, ::pct, begin, { v -> live { it.copy(adjust = it.adjust.copy(contrast = v)) } })

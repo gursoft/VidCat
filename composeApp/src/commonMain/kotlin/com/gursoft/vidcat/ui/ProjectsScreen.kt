@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.Row
 import com.gursoft.vidcat.res.Res
 import com.gursoft.vidcat.res.logo
 import org.jetbrains.compose.resources.painterResource
@@ -89,16 +90,29 @@ fun ProjectsScreen(
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.padding(bottom = 4.dp)) {
-                // The logo's lettering is dark, so it sits on a white plate like the app icon.
-                androidx.compose.foundation.Image(
-                    painter = painterResource(Res.drawable.logo),
-                    contentDescription = "VidCat",
-                    modifier = Modifier
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-                        .background(androidx.compose.ui.graphics.Color.White)
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
-                        .height(44.dp),
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // The logo's lettering is dark, so it sits on a white plate like the app icon.
+                    androidx.compose.foundation.Image(
+                        painter = painterResource(Res.drawable.logo),
+                        contentDescription = "VidCat",
+                        modifier = Modifier
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
+                            .background(androidx.compose.ui.graphics.Color.White)
+                            .padding(horizontal = 14.dp, vertical = 8.dp)
+                            .height(44.dp),
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        if (com.gursoft.vidcat.Pro.isPro) "👑 Pro" else t("👑 Pro'ya Geç", "👑 Go Pro"),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+                        color = androidx.compose.ui.graphics.Color(0xFF1C6B4A),
+                        modifier = Modifier
+                            .clip(androidx.compose.foundation.shape.CircleShape)
+                            .background(androidx.compose.ui.graphics.Color(0xFFF8D06E))
+                            .clickable { com.gursoft.vidcat.Pro.openPaywall() }
+                            .padding(horizontal = 14.dp, vertical = 9.dp),
+                    )
+                }
                 Spacer(Modifier.height(18.dp))
                 Text(t("Projeler", "Projects"), style = MaterialTheme.typography.displaySmall, color = Palette.TextHi)
                 Spacer(Modifier.height(4.dp))

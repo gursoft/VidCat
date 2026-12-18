@@ -43,6 +43,11 @@ interface IosBridge {
     fun listFiles(dir: String): List<String>
     fun deleteFile(path: String)
 
+    /** StoreKit 2. Results come back on the main thread through [listener]. */
+    fun storeStart(productIds: List<String>, listener: IosStoreListener)
+    fun storeBuy(productId: String)
+    fun storeRestore()
+
     fun audioLoad(path: String)
     fun audioPlay(fromMs: Long)
     fun audioPause()
@@ -61,3 +66,10 @@ class IosMediaInfo(
 )
 
 class IosFrame(val width: Int, val height: Int, val pixels: NSData)
+
+/** Called by Swift on the main thread. Prices arrive as two parallel lists. */
+interface IosStoreListener {
+    fun onProducts(ids: List<String>, prices: List<String>)
+    fun onEntitlement(pro: Boolean)
+    fun onFinished(outcome: String)
+}

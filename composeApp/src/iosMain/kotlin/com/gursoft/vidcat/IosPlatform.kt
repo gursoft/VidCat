@@ -51,6 +51,24 @@ internal fun NSData.toShortArray(): ShortArray {
 class IosPlatform(private val bridge: IosBridge) : Platform {
     override val languageCode: String = bridge.languageCode()
     override val sequentialFrames: Boolean get() = true
+    override val storeName: String = "Apple ID"
+
+    override val store: Store = object : Store {
+        override fun start(productIds: List<String>, listener: StoreListener) {
+            bridge.storeStart(productIds, object : IosStoreListener {
+                override fun onProducts(ids: List<String>, prices: List<String>) = listener.onProducts(ids.zip(prices).toMap())
+                override fun onEntitlement(pro: Boolean) = listener.onEntitlement(pro)
+                override fun onFinished(outcome: String) = listener.onFinished(outcome)
+            })
+        }
+        override fun purchase(productId: String) = bridge.storeBuy(productId)
+        override fun restore() = bridge.storeRestore()
+    }
+
+    override fun openUrl(url: String) {
+        val u = platform.Foundation.NSURL.URLWithString(url) ?: return
+        platform.UIKit.UIApplication.sharedApplication.openURL(u, emptyMap<Any?, Any>(), null)
+    }
     override val appDir: String = bridge.appDirectory()
     override val cacheDir: String = bridge.cacheDirectory()
 

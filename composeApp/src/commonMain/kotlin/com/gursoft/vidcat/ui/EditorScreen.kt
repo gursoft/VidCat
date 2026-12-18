@@ -380,7 +380,7 @@ private fun ClipTools(state: EditorState, clip: Clip, toggle: (Panel) -> Unit) {
     }
     if (isMedia) {
         ToolButton(Icons.Rounded.AutoAwesome, t("Filtre", "Filter"), { toggle(Panel.Filter) }, active = panel == Panel.Filter)
-        ToolButton(Icons.Rounded.Wallpaper, t("Yeşil ekran", "Green screen"), { toggle(Panel.Chroma) }, active = panel == Panel.Chroma)
+        ToolButton(Icons.Rounded.Wallpaper, t("Yeşil ekran", "Green screen"), { toggle(Panel.Chroma) }, active = panel == Panel.Chroma, pro = true)
     }
     if (clip.isVisual) {
         ToolButton(Icons.Rounded.OpenWith, t("Dönüştür", "Transform"), { toggle(Panel.Transform) }, active = panel == Panel.Transform)

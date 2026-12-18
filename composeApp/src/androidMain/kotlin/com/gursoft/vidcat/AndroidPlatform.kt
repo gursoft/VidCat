@@ -60,6 +60,14 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
     private val scope = MainScope()
 
     override val languageCode: String = Locale.getDefault().language
+    override val store: Store by lazy { PlayStore(activity) }
+    override val storeName: String = "Google Play"
+
+    override fun openUrl(url: String) {
+        runCatching {
+            activity.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+        }
+    }
     override val appDir: String = context.filesDir.absolutePath
     override val cacheDir: String = context.cacheDir.absolutePath
 

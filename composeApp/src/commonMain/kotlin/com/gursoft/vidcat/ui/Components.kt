@@ -40,6 +40,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.offset
 
 @Composable
 fun ToolButton(
@@ -50,18 +52,24 @@ fun ToolButton(
     enabled: Boolean = true,
     active: Boolean = false,
     tint: Color = Palette.TextHi,
+    /** A Pro feature: free users get the paywall instead, and a crown marks it. */
+    pro: Boolean = false,
 ) {
+    val locked = pro && !com.gursoft.vidcat.Pro.isPro
     Column(
         modifier
             .widthIn(min = 62.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(if (active) Palette.Raised else Color.Transparent)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = { if (locked) com.gursoft.vidcat.Pro.openPaywall() else onClick() })
             .alpha(if (enabled) 1f else 0.35f)
             .padding(horizontal = 6.dp, vertical = 7.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        androidx.compose.foundation.layout.Box {
+            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+            if (locked) ProBadge(Modifier.align(Alignment.TopEnd).offset(x = 9.dp, y = (-6).dp))
+        }
         Spacer(Modifier.height(4.dp))
         Text(
             label,
@@ -74,10 +82,16 @@ fun ToolButton(
     }
 }
 
+/** Small crown that marks a Pro feature for free users. */
 @Composable
-fun ChoicePill(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun ProBadge(modifier: Modifier = Modifier) {
+    Text("👑", fontSize = 11.sp, modifier = modifier)
+}
+
+@Composable
+fun ChoicePill(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, locked: Boolean = false) {
     Text(
-        text,
+        if (locked) "$text 👑" else text,
         style = MaterialTheme.typography.labelLarge,
         color = if (selected) Palette.Slate else Palette.TextHi,
         textAlign = TextAlign.Center,
@@ -91,9 +105,21 @@ fun ChoicePill(text: String, selected: Boolean, onClick: () -> Unit, modifier: M
 }
 
 @Composable
-fun <T> ChoiceRow(options: List<T>, selected: T?, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
+fun <T> ChoiceRow(
+    options: List<T>,
+    selected: T?,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    /** Options only Pro members may pick; free users get the paywall. */
+    pro: (T) -> Boolean = { false },
+) {
+    val member = com.gursoft.vidcat.Pro.isPro
     Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { option -> ChoicePill(label(option), option == selected, onClick = { onSelect(option) }) }
+        options.forEach { option ->
+            val locked = !member && pro(option)
+            ChoicePill(label(option), option == selected, onClick = { if (locked) com.gursoft.vidcat.Pro.openPaywall() else onSelect(option) }, locked = locked)
+        }
     }
 }
 

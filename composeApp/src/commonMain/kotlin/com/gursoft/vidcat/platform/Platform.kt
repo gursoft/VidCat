@@ -1,6 +1,7 @@
 package com.gursoft.vidcat.platform
 
 import androidx.compose.ui.graphics.ImageBitmap
+import com.gursoft.vidcat.Store
 
 enum class PickKind { Visual, Audio }
 
@@ -68,6 +69,12 @@ interface Platform {
     fun deleteFile(path: String)
 
     val audioPlayer: PreviewAudioPlayer
+
+    /** In-app purchases: App Store on iOS, Google Play on Android. */
+    val store: Store
+    /** Where purchases are billed, for the paywall's subscription terms. */
+    val storeName: String
+    fun openUrl(url: String)
 }
 
 const val SAMPLE_RATE = 44_100
