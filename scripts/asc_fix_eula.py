@@ -29,6 +29,15 @@ print("version 1.0", ver["attributes"].get("appVersionState"))
 for loc in api.get_all(f"/v1/appStoreVersions/{vid}/appStoreVersionLocalizations")[0]:
     a = loc["attributes"]
     desc = a.get("description") or ""
+    # The app is now free with an optional Pro membership; the old opening said the opposite.
+    old_tr = "Reklam yok, abonelik yok, filigran yok: bir kez satın alın, her şeyi kullanın."
+    new_tr = ("VidCat ücretsizdir ve reklam içermez. İsteğe bağlı VidCat Pro üyeliği (aylık, yıllık ya da ömür boyu) "
+              "filigranı kaldırır ve taç işaretli tüm özelliklerin kilidini açar.")
+    if old_tr in desc:
+        api.call("PATCH", f"/v1/appStoreVersionLocalizations/{loc['id']}", {"data": {
+            "type": "appStoreVersionLocalizations", "id": loc["id"], "attributes": {"description": desc.replace(old_tr, new_tr)}}})
+        desc = desc.replace(old_tr, new_tr)
+        print(a["locale"], "opening now describes the free app with Pro")
     if "stdeula" in desc:
         print(a["locale"], "already has the EULA link")
         continue
@@ -46,12 +55,6 @@ if builds:
     if api.call("PATCH", f"/v1/appStoreVersions/{vid}/relationships/build", {"data": {"type": "builds", "id": b["id"]}}) is not None:
         print("build", b["attributes"]["version"], "attached")
 
-subs = api.call("GET", f"/v1/reviewSubmissions?filter[app]={APP}&filter[state]=UNRESOLVED_ISSUES&limit=1")["data"]
-if subs:
-    res = api.call("PATCH", f"/v1/reviewSubmissions/{subs[0]['id']}", {"data": {
-        "type": "reviewSubmissions", "id": subs[0]["id"], "attributes": {"submitted": True}}})
-    if res:
-        print("resubmitted:", res["data"]["attributes"].get("state"))
 if api.problems:
     print("problems:")
     for p in api.problems:
