@@ -63,6 +63,14 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
     override val store: Store by lazy { PlayStore(activity) }
     override val storeName: String = "Google Play"
 
+    override fun setExporting(active: Boolean) {
+        activity.runOnUiThread {
+            // The screen stays on while exporting; the export itself keeps running in the background.
+            if (active) activity.window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else activity.window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     override fun openUrl(url: String) {
         runCatching {
             activity.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))

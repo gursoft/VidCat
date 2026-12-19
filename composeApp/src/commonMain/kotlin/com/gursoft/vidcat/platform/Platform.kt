@@ -75,6 +75,12 @@ interface Platform {
     /** Where purchases are billed, for the paywall's subscription terms. */
     val storeName: String
     fun openUrl(url: String)
+
+    /**
+     * While an export runs: keeps the screen from turning off and asks the system for time to
+     * keep working if the app goes to the background.
+     */
+    fun setExporting(active: Boolean)
 }
 
 const val SAMPLE_RATE = 44_100

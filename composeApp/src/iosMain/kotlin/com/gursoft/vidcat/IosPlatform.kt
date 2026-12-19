@@ -66,6 +66,26 @@ class IosPlatform(private val bridge: IosBridge) : Platform {
         override fun restore() = bridge.storeRestore()
     }
 
+    private var backgroundTask: ULong = 0u
+
+    override fun setExporting(active: Boolean) {
+        val app = platform.UIKit.UIApplication.sharedApplication
+        // No auto-lock while exporting.
+        app.idleTimerDisabled = active
+        if (active) {
+            if (backgroundTask == 0uL) {
+                // If the user switches away, iOS gives the app some more time to finish.
+                backgroundTask = app.beginBackgroundTaskWithName("VidCat export") {
+                    app.endBackgroundTask(backgroundTask)
+                    backgroundTask = 0u
+                }
+            }
+        } else if (backgroundTask != 0uL) {
+            app.endBackgroundTask(backgroundTask)
+            backgroundTask = 0u
+        }
+    }
+
     override fun openUrl(url: String) {
         val u = platform.Foundation.NSURL.URLWithString(url) ?: return
         platform.UIKit.UIApplication.sharedApplication.openURL(u, emptyMap<Any?, Any>(), null)

@@ -129,6 +129,7 @@ fun ExportSheet(project: Project, platform: Platform, audio: AudioCache, onDismi
                         onClick = {
                             phase = Phase.Running
                             progress = 0f
+                            platform.setExporting(true)
                             job = scope.launch {
                                 val result = try {
                                     exporter.export(project, settings, watermark.takeIf { !Pro.isPro }) { p -> scope.launch { progress = p } }
@@ -136,6 +137,8 @@ fun ExportSheet(project: Project, platform: Platform, audio: AudioCache, onDismi
                                     throw e
                                 } catch (e: Throwable) {
                                     ExportResult.Failed(e.message ?: e::class.simpleName ?: "error")
+                                } finally {
+                                    platform.setExporting(false)
                                 }
                                 phase = Phase.Done(result)
                             }
@@ -148,7 +151,10 @@ fun ExportSheet(project: Project, platform: Platform, audio: AudioCache, onDismi
                     Text(t("Dışa aktarılıyor", "Exporting"), style = MaterialTheme.typography.titleLarge)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        t("${w}×${h}, $fps fps. Bitene kadar uygulamayı açık tutun.", "${w}×${h}, $fps fps. Keep the app open until it finishes."),
+                        t(
+                            "${w}×${h}, $fps fps. Ekran bitene kadar açık kalır. Başka uygulamaya geçersen kısa bir süre daha devam eder; en sağlıklısı VidCat'i açık bırakmak.",
+                            "${w}×${h}, $fps fps. The screen stays on until it's done. If you switch apps it keeps going for a short while; keeping VidCat open is safest.",
+                        ),
                         style = MaterialTheme.typography.bodyMedium, color = Palette.TextLo,
                     )
                     Spacer(Modifier.height(24.dp))
