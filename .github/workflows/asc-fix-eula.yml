@@ -1,0 +1,18 @@
+# Adds the Terms of Use link to the App Store description and resubmits VidCat 1.0 (scripts/asc_fix_eula.py).
+name: App Store EULA fix
+
+on:
+  push:
+    paths: [scripts/asc_fix_eula.py, .github/workflows/asc-fix-eula.yml]
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install pyjwt cryptography requests
+      - run: python3 scripts/asc_fix_eula.py
