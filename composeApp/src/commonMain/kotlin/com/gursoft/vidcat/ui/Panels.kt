@@ -162,7 +162,8 @@ private fun ClipPanel(state: EditorState, clip: Clip, panel: Panel) {
         }
         Panel.Filter -> {
             val adj = clip.adjust
-            var library by remember(clip.id) { mutableStateOf(false) }
+            // The library opens as soon as the Filter tool is picked, like the transition window.
+            var library by remember(clip.id) { mutableStateOf(true) }
             if (library) FilterLibrary(clip, { f -> once { it.copy(adjust = it.adjust.copy(filter = f)) } }) { library = false }
             SectionLabel(t("Filtre", "Filter"))
             LibraryRow(adj.filter.label, t("Filtreleri aç", "Open filters"), { library = true },
@@ -205,9 +206,10 @@ private fun ClipPanel(state: EditorState, clip: Clip, panel: Panel) {
         }
         Panel.Animation -> {
             val a = clip.anim
-            var library by remember(clip.id) { mutableStateOf<Boolean?>(null) }
+            // Opens on the In animations as soon as the Animation tool is picked.
+            var library by remember(clip.id) { mutableStateOf<Boolean?>(true) }
             library?.let { entering ->
-                AnimationLibrary(clip, entering, { v ->
+                AnimationLibrary(clip, entering, { library = it }, { v ->
                     once { it.copy(anim = if (entering) it.anim.copy(inType = v) else it.anim.copy(outType = v)) }
                 }) { library = null }
             }

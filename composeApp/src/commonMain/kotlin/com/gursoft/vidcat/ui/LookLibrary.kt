@@ -79,6 +79,8 @@ private fun <T> LookLibrary(
     timeAt: (Float) -> Long,
     onPick: (T) -> Unit,
     onClose: () -> Unit,
+    /** Extra controls under the title, such as the In / Out tabs. */
+    header: @Composable () -> Unit = {},
 ) {
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val measurer = rememberTextMeasurer()
@@ -98,6 +100,7 @@ private fun <T> LookLibrary(
                 }
                 SmallAction(Icons.Rounded.Check, t("Tamam", "Done"), onClose)
             }
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp)) { header() }
             Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp)) {
                 SmallAction(Icons.Rounded.DeleteOutline, t("Kaldır", "Remove"), { onPick(none) })
             }
@@ -207,9 +210,12 @@ private fun AnimType.description(): String = when (this) {
     AnimType.Wiggle -> t("Sağa sola sallanarak gelir; neşeli bir vurgu.", "Wiggles in for a playful touch.")
 }
 
-/** The animation library for one end of [clip]: how it comes in ([entering]) or goes out. */
+/**
+ * The animation library for [clip]: how it comes in ([entering]) or goes out. The In / Out tabs
+ * at the top switch between the two through [onSwitch].
+ */
 @Composable
-fun AnimationLibrary(clip: Clip, entering: Boolean, onPick: (AnimType) -> Unit, onClose: () -> Unit) {
+fun AnimationLibrary(clip: Clip, entering: Boolean, onSwitch: (Boolean) -> Unit, onPick: (AnimType) -> Unit, onClose: () -> Unit) {
     val textLike = clip.type == ClipType.Text || clip.type == ClipType.Ticker
     val items = AnimType.entries.filter { it != AnimType.Typewriter || (entering && textLike) }
     LookLibrary(
@@ -241,6 +247,13 @@ fun AnimationLibrary(clip: Clip, entering: Boolean, onPick: (AnimType) -> Unit, 
         timeAt = { p -> (p * 2900).toLong() },
         onPick = onPick,
         onClose = onClose,
+        header = {
+            ChoiceRow(
+                listOf(true, false), entering,
+                { if (it) t("Giriş: ", "In: ") + clip.anim.inType.label else t("Çıkış: ", "Out: ") + clip.anim.outType.label },
+                onSwitch,
+            )
+        },
     )
 }
 
