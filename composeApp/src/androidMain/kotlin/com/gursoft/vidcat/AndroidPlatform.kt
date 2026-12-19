@@ -63,6 +63,8 @@ class AndroidPlatform(private val activity: ComponentActivity) : Platform {
     override val store: Store by lazy { PlayStore(activity) }
     override val storeName: String = "Google Play"
 
+    override val forcePro: Boolean get() = BuildConfig.FORCE_PRO
+
     override fun setExporting(active: Boolean) {
         activity.runOnUiThread {
             // The screen stays on while exporting; the export itself keeps running in the background.

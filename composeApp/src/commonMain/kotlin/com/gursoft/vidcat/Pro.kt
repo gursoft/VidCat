@@ -67,6 +67,11 @@ object Pro {
     fun start(platform: Platform) {
         if (this.platform != null) return
         this.platform = platform
+        if (platform.forcePro) {
+            // Pro test build: everything unlocked, the store is never asked.
+            isPro = true
+            return
+        }
         isPro = cacheFile?.let { platform.readText(it) }?.trim() == "1"
         val s = platform.store
         store = s

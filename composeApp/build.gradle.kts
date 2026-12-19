@@ -65,6 +65,11 @@ android {
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1
         versionName = "1.0"
+        buildConfigField("boolean", "FORCE_PRO", "false")
+        manifestPlaceholders["appLabel"] = "@string/app_name"
+    }
+    buildFeatures {
+        buildConfig = true
     }
     packaging {
         resources {
@@ -74,6 +79,16 @@ android {
     buildTypes {
         getByName("release") {
             isMinifyEnabled = false
+        }
+        // A test build with every Pro feature unlocked and no purchase needed. It installs next to
+        // the normal app as "VidCat Pro Test". Not for the store.
+        create("proTest") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".protest"
+            versionNameSuffix = "-pro-test"
+            buildConfigField("boolean", "FORCE_PRO", "true")
+            manifestPlaceholders["appLabel"] = "VidCat Pro Test"
+            matchingFallbacks += listOf("debug")
         }
     }
     compileOptions {

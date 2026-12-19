@@ -81,6 +81,9 @@ interface Platform {
      * keep working if the app goes to the background.
      */
     fun setExporting(active: Boolean)
+
+    /** Test builds only: Pro is on without a purchase. */
+    val forcePro: Boolean get() = false
 }
 
 const val SAMPLE_RATE = 44_100

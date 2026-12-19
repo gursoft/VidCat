@@ -18,10 +18,15 @@ jobs:
       - name: Build APK
         run: |
           chmod +x gradlew
-          ./gradlew :composeApp:assembleDebug --stacktrace
+          ./gradlew :composeApp:assembleDebug :composeApp:assembleProTest --stacktrace
           mkdir -p out
           cp composeApp/build/outputs/apk/debug/composeApp-debug.apk out/VidCat.apk
+          cp composeApp/build/outputs/apk/proTest/composeApp-proTest.apk out/VidCat-Pro-Test.apk
       - uses: actions/upload-artifact@v4
         with:
           name: VidCat-apk
           path: out/VidCat.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VidCat-Pro-Test-apk
+          path: out/VidCat-Pro-Test.apk
